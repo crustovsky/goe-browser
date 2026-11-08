@@ -1,0 +1,154 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="Live" current="live">
+  <h1>Live <span class="muted small" id="updated"></span></h1>
+  <div class="toolbar">
+    <button id="poll">Poll now</button>
+    <span class="muted small" id="poll-info">The cloud is polled every minute on its own.</span>
+  </div>
+  <div class="live">
+    <div class="card" id="state"><p class="muted">Loading…</p></div>
+    <div class="card">
+      <div class="label muted small">Charge control</div>
+      <div class="control">
+        <button id="start" class="primary">Start</button>
+        <button id="stop">Stop</button>
+        <button id="auto" title="Let the charger's own logic decide">Auto</button>
+        <label>Current <select id="amp"></select></label>
+        <label>Mode <select id="mode"><option value="3">Default</option><option value="4">Eco</option><option value="5">Next trip</option></select></label>
+      </div>
+      <p class="muted small" id="set-info">Changes go to the charger through the go-e cloud and show up at the next poll.</p>
+      <h2 style="margin-top: 12px">Today</h2>
+      <div class="tiles" id="today" style="margin: 0"></div>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { api, CAR_LABEL, duration, ERROR_LABEL, fmtTime, kw, kwh, MODE_LABEL, solarPct, tile, timeAgo, type AppConfig, type Daily, type Latest, type Session } from "../lib/api";
+
+  interface LatestResponse { now: number; latest: Latest | null; session: Session | null; lastSession: Session | null; today: Daily | null }
+
+  const cfg = await api<AppConfig>("/api/config");
+  const stateEl = document.getElementById("state")!;
+  const updated = document.getElementById("updated")!;
+  const ampEl = document.getElementById("amp") as HTMLSelectElement;
+  const modeEl = document.getElementById("mode") as HTMLSelectElement;
+  let maxAmp = 16;
+
+  function fillAmps(max: number) {
+    if (max === maxAmp && ampEl.options.length) return;
+    maxAmp = max;
+    const cur = ampEl.value;
+    ampEl.innerHTML = "";
+    for (let a = 6; a <= max; a++) ampEl.append(new Option(`${a} A`, String(a)));
+    if (cur) ampEl.value = cur;
+  }
+
+  function render(r: LatestResponse) {
+    const l = r.latest;
+    if (!l) {
+      stateEl.innerHTML = `<p class="muted">No status from the charger yet. Check GOE_SERIAL, the GOE_TOKEN secret and that the Cloud API is on in the go-e app.</p>`;
+      updated.textContent = "";
+      return;
+    }
+    const s = l.status;
+    const x = l.sample;
+    const age = r.now - l.ts;
+    updated.textContent = `reported ${timeAgo(l.ts, r.now)}`;
+    updated.className = age > 5 * 60 ? "status-warn small" : "muted small";
+
+    const car = x.car ?? 0;
+    const pillClass = car === 1 ? "idle" : car === 5 || (x.err ?? 0) > 0 ? "error" : "";
+    const forced = s.frc === 1 ? "charging off" : s.frc === 2 ? "charging forced on" : "";
+    const mode = x.lmo == null ? "" : MODE_LABEL[x.lmo] ?? `mode ${x.lmo}`;
+    const nrg = s.nrg ?? [];
+    const toKw = cfg.powerUnit === "kW" ? 1 : 1 / 1000;
+    const phases = [7, 8, 9].map((i) => nrg[i]).map((v) => (v == null ? "–" : (Number(v) * toKw).toFixed(1)));
+    const volts = [0, 1, 2].map((i) => nrg[i]).map((v) => (v == null ? "–" : Math.round(Number(v))));
+    const sess = r.session;
+    const last = r.lastSession;
+    const temps = (s.tma ?? []).filter((t) => t != null).map((t) => `${Math.round(Number(t))} °C`).join(" · ");
+    const facts: [string, string][] = [];
+    if (sess) facts.push(["Session", `${kwh(sess.kwh)} kWh · ${duration(sess.charge_min)} charging${cfg.deye ? ` · ${solarPct(sess)} solar` : ""} · since ${fmtTime(sess.start, cfg.timezone)}`]);
+    else if (last) facts.push(["Last session", `${kwh(last.kwh)} kWh · ${duration(last.charge_min)}${cfg.deye ? ` · ${solarPct(last)} solar` : ""} · ${timeAgo(last.end ?? last.start, r.now)}`]);
+    facts.push(["Current", `${x.acu ?? "–"} A allowed · ${x.amp ?? "–"} A requested${s.ama ? ` · ${s.ama} A max` : ""}${s.cbl ? ` · cable ${s.cbl} A` : ""}`]);
+    facts.push(["Phases", `L1 ${phases[0]} · L2 ${phases[1]} · L3 ${phases[2]} kW · ${volts.join(" / ")} V${s.fsp ? " · single phase" : ""}`]);
+    facts.push(["Meter", `${x.eto_kwh == null ? "–" : x.eto_kwh.toFixed(0)} kWh total`]);
+    facts.push(["Mode", [mode, forced].filter(Boolean).join(" · ") || "–"]);
+    if (temps) facts.push(["Temperature", temps]);
+    if ((x.err ?? 0) > 0) facts.push(["Error", ERROR_LABEL[x.err!] ?? String(x.err)]);
+
+    stateEl.innerHTML = `
+      <div class="state"><span class="pill ${pillClass}">${CAR_LABEL[car] ?? "Unknown"}</span><span class="muted small">${s.fna ?? ""}${s.fwv ? ` · firmware ${s.fwv}` : ""}</span></div>
+      <div class="power">${kw(x.kw, 1)}<small>kW</small></div>
+      <div class="bar"><i style="width:${Math.min(100, Math.round((100 * (x.kw ?? 0)) / cfg.maxKw))}%"></i></div>
+      <div class="muted small">of ${cfg.maxKw} kW${x.phases ? ` · ${x.phases} phase${x.phases > 1 ? "s" : ""}` : ""}</div>
+      <dl class="facts">${facts.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>`;
+
+    fillAmps(Math.max(6, Math.min(32, s.ama ?? 16)));
+    if (document.activeElement !== ampEl && x.amp) ampEl.value = String(x.amp);
+    if (document.activeElement !== modeEl && x.lmo) modeEl.value = String(x.lmo);
+
+    const t = r.today;
+    document.getElementById("today")!.innerHTML = t
+      ? [
+          tile("Charged", kwh(t.kwh)),
+          ...(cfg.deye ? [tile("From solar", kwh(t.solar_kwh), "kWh", solarPct(t))] : []),
+          tile("From grid", kwh(t.grid_peak_kwh + t.grid_offpeak_kwh), "kWh", `peak ${kwh(t.grid_peak_kwh)} · off-peak ${kwh(t.grid_offpeak_kwh)}`),
+          tile("Charging time", duration(t.charge_min), "", `${t.sessions} session${t.sessions === 1 ? "" : "s"}`),
+        ].join("")
+      : `<p class="muted">Nothing charged today.</p>`;
+  }
+
+  async function load() {
+    try {
+      render(await api<LatestResponse>("/api/latest"));
+    } catch (e) {
+      updated.textContent = `failed: ${e instanceof Error ? e.message : e}`;
+      updated.className = "status-warn small";
+    }
+  }
+  load();
+  setInterval(load, 30_000);
+
+  // Poll now asks the Worker to read the cloud right away, at most every 10 s.
+  const pollBtn = document.getElementById("poll") as HTMLButtonElement;
+  const pollInfo = document.getElementById("poll-info")!;
+  async function poll() {
+    pollBtn.disabled = true;
+    pollInfo.textContent = "Polling…";
+    try {
+      const res = await fetch("/api/poll", { method: "POST", credentials: "same-origin" });
+      const r = await res.json();
+      pollInfo.textContent = r.skipped ? `Skipped: ${r.skipped}.` : r.error ? `Failed: ${r.error}` : `Polled, charger reported ${timeAgo(r.ts)}.`;
+      await load();
+    } catch (e) {
+      pollInfo.textContent = `Failed: ${e instanceof Error ? e.message : e}`;
+    } finally {
+      pollBtn.disabled = false;
+    }
+  }
+  pollBtn.addEventListener("click", poll);
+
+  // Writes one or more keys, then polls so the page shows what the charger made of it.
+  const setInfo = document.getElementById("set-info")!;
+  async function set(body: Record<string, number>) {
+    setInfo.textContent = "Sending…";
+    try {
+      await api("/api/set", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      setInfo.textContent = "Sent. Waiting for the charger…";
+      await new Promise((r) => setTimeout(r, 3000));
+      await poll();
+      setInfo.textContent = "Sent.";
+    } catch (e) {
+      setInfo.textContent = `Failed: ${e instanceof Error ? e.message : e}`;
+    }
+  }
+  document.getElementById("start")!.addEventListener("click", () => set({ frc: 2 }));
+  document.getElementById("stop")!.addEventListener("click", () => set({ frc: 1 }));
+  document.getElementById("auto")!.addEventListener("click", () => set({ frc: 0 }));
+  ampEl.addEventListener("change", () => set({ amp: Number(ampEl.value) }));
+  modeEl.addEventListener("change", () => set({ lmo: Number(modeEl.value) }));
+</script>

@@ -1,0 +1,25 @@
+{
+  "name": "goe-browser",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build && node scripts/bundle-site.mjs",
+    "dev": "npm run build && node scripts/wrangler.mjs dev",
+    "deploy": "npm run build && node scripts/wrangler.mjs deploy",
+    "wrangler": "node scripts/wrangler.mjs",
+    "types": "node scripts/wrangler.mjs types",
+    "check": "astro check && tsc -p worker/tsconfig.json",
+    "test": "vitest run",
+    "probe": "node scripts/probe.mjs"
+  },
+  "dependencies": {
+    "astro": "^5.18.2",
+    "uplot": "^1.6.32"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7",
+    "wrangler": "^4.151.3"
+  }
+}

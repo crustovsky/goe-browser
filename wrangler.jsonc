@@ -1,0 +1,63 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "goe-browser",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-10-21",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  // The charger pushes its status to the go-e cloud a few times a minute, so a
+  // one minute poll follows a charging session closely. Idle minutes store a
+  // row only every 5 minutes.
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "goe-browser",
+      "database_id": "goe-browser"
+    }
+  ],
+  // deyecloud-browser over a service binding, for the solar share of each
+  // charge. Remove this block if you do not run it; everything else works
+  // without it and the solar columns stay empty.
+  "services": [
+    {
+      "binding": "DEYE",
+      "service": "deyecloud-browser",
+      "entrypoint": "Internal"
+    }
+  ],
+  "vars": {
+    "ALLOW_PUBLIC": "false",
+    "SITE_TITLE": "",
+    "GOE_SERIAL": "",
+    "GOE_POWER_UNIT": "W",
+    "GOE_STATUS_AGE_S": "120",
+    "TIMEZONE": "Europe/Warsaw",
+    "OFFPEAK_HOURS": "22-6,13-15",
+    "MAX_KW": "11"
+  },
+  // Secret, set with `wrangler secret put`: GOE_TOKEN (the Cloud API key from the go-e app).
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  // Simulates a signed-in Cloudflare Access user for `wrangler dev`.
+  "access": {
+    "dev": {
+      "aud": "local-dev",
+      "identity": {
+        "email": "dev@example.com"
+      }
+    }
+  }
+}

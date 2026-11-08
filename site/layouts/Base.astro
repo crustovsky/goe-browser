@@ -1,0 +1,61 @@
+---
+import "../styles/global.css";
+interface Props { title: string; current: string }
+const { title, current } = Astro.props;
+const version = import.meta.env.BUILD_VERSION; // set in astro.config.mjs
+const links = [
+  ["live", "/", "Live"],
+  ["day", "/day", "Day"],
+  ["sessions", "/sessions", "Sessions"],
+  ["days", "/days", "Totals"],
+];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236250d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 2L4 14h7l-1 8 9-12h-7z'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="/" id="brand">Charger</a>
+        <nav>
+          {links.map(([key, href, label]) => (
+            <a href={href} aria-current={key === current ? "page" : undefined}>{label}</a>
+          ))}
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <slot />
+    </main>
+    <footer class="bottom wrap">
+      <span id="foot"></span>
+      <span class="version" title="build">{version}</span>
+    </footer>
+    <script>
+      import { api, timeAgo } from "../lib/api";
+      api("/api/config").then((c: any) => {
+        if (c.title) {
+          document.getElementById("brand")!.textContent = c.title;
+          document.title = `${c.title} · ${document.title}`;
+        }
+      }).catch(() => {});
+      api("/api/status").then((s: any) => {
+        const foot = document.getElementById("foot")!;
+        const lr = s.lastRun;
+        const parts: string[] = [];
+        if (lr?.ts) parts.push(`Charger reported ${timeAgo(lr.ts, s.now)}`);
+        if (s.cloudError) parts.push(s.cloudError.error);
+        else if (lr?.error) parts.push(`last poll failed: ${lr.error}`);
+        if (s.backoffUntil) parts.push(`paused until ${new Date(s.backoffUntil * 1000).toLocaleTimeString()}`);
+        const today = Object.keys(s.apiCalls ?? {}).sort().pop();
+        if (today) parts.push(`${s.apiCalls[today]} cloud calls today`);
+        foot.textContent = parts.join(" · ");
+      }).catch(() => {});
+    </script>
+  </body>
+</html>
