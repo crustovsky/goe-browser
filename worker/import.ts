@@ -1,5 +1,5 @@
 // Imports the charger's own session log, for the time before this Worker ran
-// and for charges it missed. The export link comes from the status key `dll`;
+// and for charges it missed, in passes small enough for the Workers free plan. The export link comes from the status key `dll`;
 // the same ticket opens a JSON view of the log at /api/v1/direct_json.
 //
 // Samples polled live are never touched: a logged session or a meter gap that
@@ -11,11 +11,11 @@ import type { Config } from "./config";
 import { GoeClient } from "./goe";
 import { deyeReadings, rollupRange } from "./ingest";
 import { setMeta } from "./meta";
-import { SRC, type Sample } from "./rollup";
-import { addDays, dayEnd, dayStart, localDay } from "./time";
+import { SRC, type DeyeReading, type Sample } from "./rollup";
+import { addDays, localDay } from "./time";
 
 export interface ImportResult {
-  logged: number; // sessions in the charger's log, in range
+  logged: number; // sessions of the charger's log handled in this pass
   imported: number; // rebuilt from the log
   live: number; // skipped, the Worker saw them itself
   inferred: number; // gaps placed with the inverter
@@ -23,11 +23,17 @@ export interface ImportResult {
   unloggedKwh: number;
   samples: number;
   days: number;
+  next: number | null; // pass this as `after` to continue, null when the log is done
 }
 
 // D1 allows 100 bound parameters per statement: 9 rows of 11 columns.
 const ROWS_PER_INSERT = 9;
 const STATEMENTS_PER_BATCH = 40;
+// Every day of inverter readings is one call over the service binding, and the
+// Workers free plan allows 50 subrequests per request. One pass therefore
+// covers sessions spanning at most this many days and reports where to go on.
+const DAYS_PER_PASS = 40;
+const DAY_S = 86400;
 
 async function batched(db: D1Database, statements: D1PreparedStatement[]): Promise<D1Result[]> {
   const out: D1Result[] = [];
@@ -48,25 +54,36 @@ async function fetchLog(env: Env, db: D1Database, cfg: Config): Promise<LogSessi
   return parseLog(await res.json());
 }
 
-// `from` and `to` are local days and select sessions by their start; without
-// them the whole log is imported.
-export async function importLog(env: Env, cfg: Config, from: string | null, to: string | null): Promise<ImportResult> {
+// One pass over the log: the sessions that start after `after` (unix seconds,
+// null for the beginning), as many as fit in DAYS_PER_PASS. The caller repeats
+// with `next` until it is null.
+export async function importLog(env: Env, cfg: Config, after: number | null): Promise<ImportResult> {
   const db = env.DB;
-  const result: ImportResult = { logged: 0, imported: 0, live: 0, inferred: 0, unlogged: 0, unloggedKwh: 0, samples: 0, days: 0 };
+  const result: ImportResult = { logged: 0, imported: 0, live: 0, inferred: 0, unlogged: 0, unloggedKwh: 0, samples: 0, days: 0, next: null };
   const log = await fetchLog(env, db, cfg);
   const typical = typicalKw(log);
   const gapBefore = new Map<number, Gap>(gapsOf(log).map((g) => [g.end, g]));
-  const lo = from ? dayStart(from, cfg.tz) : -Infinity;
-  const hi = to ? dayEnd(to, cfg.tz) : Infinity;
-  const picked = log.filter((s) => s.start >= lo && s.start < hi);
-  result.logged = picked.length;
-  if (!picked.length) return result;
+  const rest = log.filter((s) => after == null || s.start > after);
+  if (!rest.length) return result;
 
-  // Everything this import may write lies in [spanStart, spanEnd]: the picked
-  // sessions and the gaps in front of them.
-  const first = picked[0];
-  const spanStart = (gapBefore.get(first.start)?.start ?? first.start - 120) + 1;
+  // Everything this pass may write lies in [spanStart, spanEnd]: the picked
+  // sessions and the gaps in front of them. A gap longer than the pass itself
+  // is only searched over its last days.
+  const first = rest[0];
+  const spanStart = Math.max((gapBefore.get(first.start)?.start ?? first.start - 120) + 1, first.end - (DAYS_PER_PASS - 2) * DAY_S);
+  let count = 1;
+  while (count < rest.length && rest[count].end - spanStart <= (DAYS_PER_PASS - 2) * DAY_S) count++;
+  const picked = rest.slice(0, count);
   const spanEnd = Math.max(...picked.map((s) => s.end));
+  result.logged = picked.length;
+  result.next = picked.length < rest.length ? picked[picked.length - 1].start : null;
+
+  // The inverter's readings for the span, and the day before for the rollup.
+  // Fetched first: without them the import would rebuild everything as grid
+  // energy, so a failure here stops it before anything is written.
+  const known = { from: addDays(localDay(spanStart, cfg.tz), -1), to: localDay(spanEnd, cfg.tz), rows: [] as DeyeReading[] };
+  known.rows = await deyeReadings(env, known.from, known.to, true);
+  const deye = known.rows;
 
   const days = new Set<string>();
   const old = await db.prepare("SELECT ts FROM samples WHERE src > 0 AND ts >= ? AND ts <= ?").bind(spanStart, spanEnd).all<{ ts: number }>();
@@ -74,7 +91,7 @@ export async function importLog(env: Env, cfg: Config, from: string | null, to: 
   await db.batch([
     db.prepare("DELETE FROM samples WHERE src > 0 AND ts >= ? AND ts <= ?").bind(spanStart, spanEnd),
     db.prepare("DELETE FROM sessions WHERE src > 0 AND start >= ? AND start <= ?").bind(spanStart, spanEnd),
-    db.prepare("DELETE FROM unlogged WHERE start >= ? AND start <= ?").bind(spanStart, spanEnd),
+    db.prepare("DELETE FROM unlogged WHERE end > ? AND end <= ?").bind(spanStart, spanEnd),
   ]);
 
   // What the Worker measured itself wins over the log.
@@ -88,7 +105,6 @@ export async function importLog(env: Env, cfg: Config, from: string | null, to: 
   );
   const seenLive = (i: number) => ((checks[i].results[0] as { n: number } | undefined)?.n ?? 0) > 0;
 
-  const deye = await deyeReadings(env, localDay(spanStart, cfg.tz), localDay(spanEnd, cfg.tz));
   const samples: Sample[] = [];
   const unlogged: Gap[] = [];
   picked.forEach((s, i) => {
@@ -137,7 +153,7 @@ export async function importLog(env: Env, cfg: Config, from: string | null, to: 
   for (let i = 0; i < sorted.length; ) {
     let j = i;
     while (j + 1 < sorted.length && sorted[j + 1] === addDays(sorted[j], 1)) j++;
-    result.days += (await rollupRange(env, cfg, sorted[i], sorted[j])).length;
+    result.days += (await rollupRange(env, cfg, sorted[i], sorted[j], known)).length;
     i = j + 1;
   }
 

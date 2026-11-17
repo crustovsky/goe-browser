@@ -137,14 +137,12 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
   }
 
   // Rebuilds what the Worker did not see from the charger's own session log.
-  // `from` and `to` narrow it to sessions that started on those days.
+  // One pass per call: repeat with `after` set to the `next` of the answer
+  // until that is null.
   if (request.method === "POST" && path === "/api/import") {
-    const from = url.searchParams.get("from");
-    const to = url.searchParams.get("to");
-    if ((from != null && !isDay(from)) || (to != null && !isDay(to)) || (from != null && to != null && from > to)) {
-      return json({ error: "from/to must be YYYY-MM-DD, from <= to" }, 400);
-    }
-    return json(await importLog(env, cfg, from, to));
+    const after = url.searchParams.get("after");
+    if (after != null && !/^\d+$/.test(after)) return json({ error: "after must be unix seconds" }, 400);
+    return json(await importLog(env, cfg, after == null ? null : Number(after)));
   }
 
   // Writes config keys to the charger: { "amp": 10, "frc": 2, ... }.

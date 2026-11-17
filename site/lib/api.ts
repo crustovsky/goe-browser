@@ -60,6 +60,7 @@ export interface ImportResult {
   unloggedKwh: number;
   samples: number;
   days: number;
+  next: number | null;
 }
 
 export interface Status {

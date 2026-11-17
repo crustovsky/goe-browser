@@ -133,9 +133,10 @@ async function upsertSample(db: D1Database, r: Sample): Promise<void> {
 }
 
 // Inverter readings for the solar split, over the service binding to
-// deyecloud-browser. Missing binding or a failed call means no split, not a
-// failed poll.
-export async function deyeReadings(env: Env, from: string, to: string): Promise<DeyeReading[]> {
+// deyecloud-browser, one call per day. Missing binding or a failed call means
+// no split, not a failed poll; `strict` makes a failed call an error instead,
+// for the log import, which would otherwise quietly rebuild without them.
+export async function deyeReadings(env: Env, from: string, to: string, strict = false): Promise<DeyeReading[]> {
   if (!env.DEYE) return [];
   const out: DeyeReading[] = [];
   try {
@@ -147,16 +148,25 @@ export async function deyeReadings(env: Env, from: string, to: string): Promise<
     }
   } catch (e) {
     console.error(JSON.stringify({ message: "deye readings failed", error: String(e) }));
+    if (strict) throw new Error(`inverter readings failed: ${e instanceof Error ? e.message : String(e)}`);
     return [];
   }
   return out.sort((a, b) => a.ts - b.ts);
+}
+
+// Readings already fetched for the local days from..to, so a rollup inside that
+// range does not ask for them again.
+export interface KnownReadings {
+  from: string;
+  to: string;
+  rows: DeyeReading[];
 }
 
 // Recomputes daily totals for the days from..to and every session that started
 // in that window or is still open. The window starts a day early so a session
 // that crossed midnight is seen whole, and at the open session's start when that
 // is earlier still.
-export async function rollupRange(env: Env, cfg: Config, from: string, to: string): Promise<string[]> {
+export async function rollupRange(env: Env, cfg: Config, from: string, to: string, known?: KnownReadings): Promise<string[]> {
   const db = env.DB;
   const open = await db.prepare("SELECT start FROM sessions WHERE end IS NULL ORDER BY start LIMIT 1").first<{ start: number }>();
   const winStart = Math.min(dayStart(addDays(from, -1), cfg.tz), open?.start ?? Infinity);
@@ -164,7 +174,8 @@ export async function rollupRange(env: Env, cfg: Config, from: string, to: strin
   const lead = await db.prepare("SELECT * FROM samples WHERE ts < ? ORDER BY ts DESC LIMIT 1").bind(winStart).first<Sample>();
   const { results } = await db.prepare("SELECT * FROM samples WHERE ts >= ? AND ts < ? ORDER BY ts").bind(winStart, winEnd).all<Sample>();
   const rows = lead ? [lead, ...results] : results;
-  const deye = await deyeReadings(env, localDay(winStart, cfg.tz), to);
+  const first = localDay(winStart, cfg.tz);
+  const deye = known && known.from <= first && known.to >= to ? known.rows : await deyeReadings(env, first, to);
 
   const sessions = sessionsFrom(rows, deye, cfg).filter((s) => s.start >= winStart);
   for (const s of sessions) await upsertSession(db, s);

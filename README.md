@@ -114,11 +114,11 @@ Every sample, session and day carries its source, shown as a tag:
 | Inferred | Missing from the log. Energy from the charger's meter, timing from the inverter's house load. |
 | Unlogged | Meter movement that could not be placed in time. |
 
-Live samples always win: a logged session that overlaps any of them is skipped, and so is a gap. Everything the import wrote is replaced on the next run, so it is safe to repeat, for instance after an outage of the Worker. The import also copies the ID chip name onto every session the log knows, live ones included. `?from=&to=` narrows it to sessions that started on those days, which keeps a long log inside the subrequest limit of the Workers free plan: each day in range costs one call to the inverter Worker.
+Live samples always win: a logged session that overlaps any of them is skipped, and so is a gap. Everything the import wrote is replaced on the next run, so it is safe to repeat, for instance after an outage of the Worker. The import also copies the ID chip name onto every session the log knows, live ones included. Each day of inverter readings is one call to the other Worker, and the Workers free plan allows 50 subrequests per request. So the import runs in passes of at most 40 days: the answer carries `next`, and the button (or you, with `?after=<next>`) repeats until it is null. If the readings cannot be fetched the import stops with an error before writing anything, rather than rebuilding everything as grid energy.
 
 **Control.** `POST /api/set` with `{ "amp": 10 }`, `{ "frc": 2 }` (0 neutral, 1 off, 2 on), `{ "lmo": 4 }` (3 default, 4 eco, 5 next trip) or `{ "psm": 2 }` (phases: 0 auto, 1 one, 2 three) forwards the keys to the cloud. The cloud answers 202 when it took the keys; whether the charger applied them only shows in the next status, so the Live page polls again after sending.
 
-**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/days` (the days with a charge), `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/import?from=&to=`, `POST /api/set`.
+**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/days` (the days with a charge), `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/import?after=`, `POST /api/set`.
 
 Other Workers in the account reach the read-only part over a service binding with `entrypoint = "Internal"`, which serves `GET /api/*` without the Access gate. The home dashboard uses it for its charger tile.
 
