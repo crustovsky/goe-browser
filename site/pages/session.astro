@@ -1,0 +1,158 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="Session" current="sessions">
+  <h1>Session <span class="muted small" id="when"></span></h1>
+  <div class="toolbar">
+    <button id="prev" title="Previous session">‹</button>
+    <button id="next" title="Next session">›</button>
+    <button id="latest">Latest</button>
+    <a href="/sessions" class="small">All sessions</a>
+    <span class="muted small" id="info"></span>
+  </div>
+  <div class="card">
+    <div class="legend" id="legend">
+      <span style="--c: var(--ev)">Charger</span>
+      <span style="--c: var(--pv)" data-deye>Solar</span>
+      <span style="--c: var(--grid)" data-deye>Grid import</span>
+      <span style="--c: var(--load)" data-deye>House</span>
+      <span style="--c: var(--peak-shade); outline: 1px solid var(--border)">Peak tariff hours</span>
+      <span style="--c: var(--track)" id="legend-near" hidden>Other sessions</span>
+    </div>
+    <div id="power"></div>
+  </div>
+  <div class="tiles" id="totals"></div>
+  <div id="near" hidden>
+    <h2>Also that day</h2>
+    <div class="card table-wrap">
+      <table class="data" id="near-table"></table>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { api, cssVar, duration, fmtDateTime, fmtTime, dayOf, kwh, qs, sessionTable, setQs, solarPct, sourceTag, tile, type AppConfig, type DeyeReading, type Sample, type Session } from "../lib/api";
+  import { uPlot, axisStyle, fitWidth, shading, tzDate, type Band, type Segment } from "../lib/charts";
+
+  interface SessionResponse {
+    session: Session | null;
+    from: number;
+    to: number;
+    prev: number | null;
+    next: number | null;
+    rows: Sample[];
+    deye: DeyeReading[];
+    near: Session[];
+    zones: Segment[];
+  }
+
+  const cfg = await api<AppConfig>("/api/config");
+  if (!cfg.deye) for (const el of document.querySelectorAll("[data-deye]")) el.remove();
+  const powerEl = document.getElementById("power")!;
+  const prevEl = document.getElementById("prev") as HTMLButtonElement;
+  const nextEl = document.getElementById("next") as HTMLButtonElement;
+  let bands: Band[] = [];
+  let current: SessionResponse | null = null;
+
+  const series = (label: string, color: string, extra: Partial<uPlot.Series> = {}): uPlot.Series => ({
+    label,
+    stroke: cssVar(color),
+    width: 2,
+    spanGaps: false,
+    value: (_u, v) => (v == null ? "–" : `${v.toFixed(2)} kW`),
+    ...extra,
+  });
+
+  const hhmm = (t: number) => uPlot.fmtDate("{HH}:{mm}")(tzDate(cfg.timezone)(t));
+  const power = new uPlot(
+    {
+      width: powerEl.clientWidth,
+      height: 320,
+      tzDate: tzDate(cfg.timezone),
+      cursor: { points: { size: 8 } },
+      legend: { live: true },
+      axes: [
+        { ...axisStyle(), values: (_u, vals) => vals.map(hhmm) },
+        { ...axisStyle(), size: 54, values: (_u, vals) => vals.map((v) => `${v} kW`) },
+      ],
+      scales: { x: { time: true } },
+      series: [
+        { label: "Time", value: (_u, v) => (v == null ? "" : hhmm(v)) },
+        series("Charger", "--ev", { fill: cssVar("--ev") + "33" }),
+        ...(cfg.deye ? [series("Solar", "--pv", { width: 1.5 }), series("Grid import", "--grid", { width: 1.5 }), series("House", "--load", { width: 1 })] : []),
+      ],
+      plugins: [shading(() => bands)],
+    },
+    [[], [], ...(cfg.deye ? [[], [], []] : [])],
+    powerEl,
+  );
+  fitWidth(powerEl, [power]);
+
+  async function load(start: number | null) {
+    const d = await api<SessionResponse>(`/api/session${start == null ? "" : `?start=${start}`}`);
+    current = d;
+    const s = d.session;
+    prevEl.disabled = d.prev == null;
+    nextEl.disabled = d.next == null;
+    if (!s) {
+      document.getElementById("info")!.textContent = "No charging session recorded yet.";
+      return;
+    }
+    setQs({ start: String(s.start) });
+    const tz = cfg.timezone;
+    const end = s.end == null ? "ongoing" : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
+    document.getElementById("when")!.innerHTML = `${fmtDateTime(s.start, tz)} – ${end} ${sourceTag(s.src)}`;
+
+    // Peak tariff hours, and the other sessions that fall into the window.
+    const others = d.near.filter((n) => n.start < d.to && (n.end ?? d.to) > d.from);
+    document.getElementById("legend-near")!.hidden = !others.length;
+    bands = [
+      ...d.zones.filter((z) => z.zone === "peak").map((z) => ({ ...z, color: cssVar("--peak-shade") })),
+      ...others.map((n) => ({ start: n.start, end: n.end ?? d.to, color: cssVar("--track") })),
+    ];
+
+    // Charger samples and inverter readings have their own timestamps; both go
+    // on one time axis with nulls where the other source has no point.
+    const ts = [...new Set([...d.rows.map((r) => r.ts), ...d.deye.map((r) => r.ts)])].sort((a, b) => a - b);
+    const sampleAt = new Map(d.rows.map((r) => [r.ts, r]));
+    const deyeAt = new Map(d.deye.map((r) => [r.ts, r]));
+    // Between samples the charger line holds its last value; after a longer silence it breaks.
+    let last: Sample | undefined;
+    const charger = ts.map((t) => {
+      last = sampleAt.get(t) ?? last;
+      return last && t - last.ts <= 6 * 60 ? last.kw : null;
+    });
+    const data: uPlot.AlignedData = [ts, charger];
+    if (cfg.deye) {
+      data.push(
+        ts.map((t) => deyeAt.get(t)?.pv_kw ?? null),
+        ts.map((t) => (deyeAt.has(t) ? Math.max(0, deyeAt.get(t)!.grid_kw ?? 0) : null)),
+        ts.map((t) => deyeAt.get(t)?.load_kw ?? null),
+      );
+      for (let k = 2; k < 5; k++) power.series[k].spanGaps = true;
+    }
+    power.setData(data);
+    power.setScale("x", { min: d.from, max: d.to });
+
+    const how = s.src === 2 ? "found in the inverter's house load, the charger's log lost it" : s.src === 1 ? "rebuilt from the charger's log, the power curve is an estimate" : "measured live";
+    document.getElementById("info")!.textContent = `${s.samples} samples, ${how}`;
+    const plugged = Math.round(((s.end ?? d.to) - s.start) / 60);
+    document.getElementById("totals")!.innerHTML = [
+      tile("Charged", kwh(s.kwh)),
+      ...(cfg.deye ? [tile("From solar", kwh(s.solar_kwh), "kWh", solarPct(s))] : []),
+      tile("Grid peak", kwh(s.grid_peak_kwh)),
+      tile("Grid off-peak", kwh(s.grid_offpeak_kwh)),
+      tile("Charging time", duration(s.charge_min), "", `plugged in ${duration(plugged)} · max ${s.max_kw.toFixed(1)} kW${s.chip ? ` · ${s.chip}` : ""}`),
+    ].join("");
+
+    const sameDay = d.near.filter((n) => dayOf(n.start, tz) === dayOf(s.start, tz));
+    document.getElementById("near")!.hidden = !sameDay.length;
+    document.getElementById("near-table")!.innerHTML = sameDay.length ? sessionTable([...sameDay].reverse(), tz, cfg.deye) : "";
+  }
+
+  prevEl.addEventListener("click", () => current?.prev != null && load(current.prev));
+  nextEl.addEventListener("click", () => current?.next != null && load(current.next));
+  document.getElementById("latest")!.addEventListener("click", () => load(null));
+  const start = qs("start");
+  load(start && /^\d+$/.test(start) ? Number(start) : null);
+</script>

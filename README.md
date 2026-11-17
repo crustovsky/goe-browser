@@ -1,6 +1,6 @@
 # go-e browser
 
-A small, self-hosted history for a go-e Charger. A Cloudflare Worker polls the go-e Cloud API every minute, keeps the samples in a D1 database and serves a few static pages: the live state with charge control, a day chart, the list of charging sessions and daily totals split by tariff zone. With [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) next to it, every charge is also split into what came from the sun and what came from the grid.
+A small, self-hosted history for a go-e Charger. A Cloudflare Worker polls the go-e Cloud API every minute, keeps the samples in a D1 database and serves a few static pages: the live state with charge control, the list of charging sessions, a chart of each one and monthly totals split by tariff zone. With [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) next to it, every charge is also split into what came from the sun and what came from the grid.
 
 ## Why, and what it needs
 
@@ -10,10 +10,10 @@ So it is one half of a pair, built as a sibling of deyecloud-browser: same layou
 
 | | Charger only | With deyecloud-browser |
 | --- | --- | --- |
-| Live state, charge control, day chart of charging power | yes | yes |
-| Sessions and daily totals, split by tariff zone | yes | yes |
+| Live state, charge control, chart of each session's charging power | yes | yes |
+| Sessions and monthly totals, split by tariff zone | yes | yes |
 | Solar and grid share of every charge | no, everything counts as grid | yes |
-| Solar, grid import and house load on the day chart | no | yes |
+| Solar, grid import and house load on the session chart | no | yes |
 | Charger log import: sessions | yes, with the charge assumed to start at plug-in | yes, timed by the house load |
 | Charger log import: charges the log lost | listed as unlogged energy | found and rebuilt as sessions |
 
@@ -22,9 +22,9 @@ Any other source of inverter readings would do as well: the Worker asks the bind
 ## What you get
 
 - **Live**: car state, charging power against the charger's limit, allowed and requested current, phase powers and voltages, meter, mode, temperatures, the running or last session, today's totals. Start, stop, current and mode controls write to the charger through the cloud.
-- **Day**: charging power through the day with solar, grid import and house load from the inverter, peak tariff hours shaded, the day's sessions underneath. Only days with a charge are shown: the arrows step from one to the next and a date without one leads to the nearest that has one
 - **Sessions**: every plug-in to unplug with energy, charging time, solar share, peak and off-peak grid energy, peak power and the charging mode. The time before the Worker ran is filled in from the charger's own session log, automatically, and every session says where it came from
-- **Totals**: energy per charging day stacked by source, and a table with every number. Days without a charge are left out; the house as a whole is deyecloud-browser's subject
+- **Session**: one charge from plug-in to unplugging, zoomed to its own duration: charging power with solar, grid import and house load from the inverter, peak tariff hours shaded, the other charges of that day underneath. The arrows step from one session to the next. The charge is the unit here, not the day; the house as a whole is deyecloud-browser's subject
+- **Totals**: energy per month stacked by source, and a table with every number
 - Private by default: only visitors authenticated by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) see anything
 - Light and dark mode, works on a phone
 - Fits in the free tiers of Workers and D1: 1,440 cloud calls and at most 1,440 D1 rows a day
@@ -118,7 +118,7 @@ Live samples always win: a logged session that overlaps any of them is skipped, 
 
 **Control.** `POST /api/set` with `{ "amp": 10 }`, `{ "frc": 2 }` (0 neutral, 1 off, 2 on), `{ "lmo": 4 }` (3 default, 4 eco, 5 next trip) or `{ "psm": 2 }` (phases: 0 auto, 1 one, 2 three) forwards the keys to the cloud. The cloud answers 202 when it took the keys; whether the charger applied them only shows in the next status, so the Live page polls again after sending.
 
-**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/days` (the days with a charge), `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/import`, `POST /api/set`.
+**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/session?start=` (one session with its samples and inverter readings, the latest without `start`), `GET /api/monthly`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/import`, `POST /api/set`.
 
 Other Workers in the account reach the read-only part over a service binding with `entrypoint = "Internal"`, which serves `GET /api/*` without the Access gate. The home dashboard uses it for its charger tile.
 

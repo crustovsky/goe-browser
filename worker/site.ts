@@ -22,6 +22,10 @@ export function serveSite(request: Request): Response {
     return new Response("Method not allowed", { status: 405 });
   }
   const url = new URL(request.url);
+  // The day pages became the session page and the monthly totals.
+  const moved: Record<string, string> = { "/day": "/session", "/days": "/totals" };
+  const to = moved[url.pathname.replace(/\/+$/, "")];
+  if (to) return Response.redirect(new URL(to, url).toString(), 302);
   const file = lookup(url.pathname);
   const headers = new Headers();
   if (!file) {

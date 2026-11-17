@@ -5,9 +5,8 @@ const { title, current } = Astro.props;
 const version = import.meta.env.BUILD_VERSION; // set in astro.config.mjs
 const links = [
   ["live", "/", "Live"],
-  ["day", "/day", "Day"],
   ["sessions", "/sessions", "Sessions"],
-  ["days", "/days", "Totals"],
+  ["totals", "/totals", "Totals"],
 ];
 ---
 <!doctype html>

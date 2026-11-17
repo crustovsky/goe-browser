@@ -9,6 +9,21 @@ import type { Daily, Sample, Session } from "./rollup";
 import { addDays, dayEnd, dayStart, isDay, localDay, zoneFor, type Zone } from "./time";
 
 const MANUAL_MIN_GAP_S = 10;
+// The session chart shows at least this much before plug-in and after unplugging.
+const SESSION_PAD_S = 900;
+
+interface Monthly {
+  month: string; // YYYY-MM
+  sessions: number;
+  kwh: number;
+  solar_kwh: number;
+  grid_peak_kwh: number;
+  grid_offpeak_kwh: number;
+  charge_min: number;
+  max_kw: number;
+  unlogged_kwh: number;
+  src: number;
+}
 const MAX_RANGE_DAYS = 400;
 
 // Config keys the Set card may write, with the values the charger accepts.
@@ -88,11 +103,60 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     return json({ day, start, end, rows, deye, sessions, daily, zones: zoneSegments(start, end, cfg) });
   }
 
-  // Days with a car connected or energy delivered, oldest first. The Day page
-  // steps through these and skips the rest.
-  if (request.method === "GET" && path === "/api/days") {
-    const { results } = await db.prepare("SELECT day FROM daily WHERE kwh > 0 OR sessions > 0 ORDER BY day").all<{ day: string }>();
-    return json({ days: results.map((r) => r.day) });
+  // One charging session with what the chart of it needs: the samples and the
+  // inverter readings from a little before plug-in to a little after unplugging,
+  // the sessions before and after it, and the others of the same local day.
+  // Without `start` it is the latest session; a `start` between two sessions
+  // gives the one that began before it.
+  if (request.method === "GET" && path === "/api/session") {
+    const at = url.searchParams.get("start");
+    if (at != null && !/^\d+$/.test(at)) return json({ error: "start must be unix seconds" }, 400);
+    const session =
+      (await db.prepare("SELECT * FROM sessions WHERE start <= ? ORDER BY start DESC LIMIT 1").bind(at == null ? now : Number(at)).first<Session>()) ??
+      (await db.prepare("SELECT * FROM sessions ORDER BY start LIMIT 1").first<Session>());
+    if (!session) return json({ session: null });
+    const end = session.end ?? now;
+    const pad = Math.max(SESSION_PAD_S, Math.round((end - session.start) * 0.08));
+    const from = session.start - pad;
+    const to = end + pad;
+    const prev = await db.prepare("SELECT start FROM sessions WHERE start < ? ORDER BY start DESC LIMIT 1").bind(session.start).first<{ start: number }>();
+    const next = await db.prepare("SELECT start FROM sessions WHERE start > ? ORDER BY start LIMIT 1").bind(session.start).first<{ start: number }>();
+    const { results: rows } = await db.prepare("SELECT * FROM samples WHERE ts >= ? AND ts <= ? ORDER BY ts").bind(from, to).all<Sample>();
+    const day = localDay(session.start, cfg.tz);
+    // Neighbours: sessions inside the chart window or on the same local day.
+    const { results: near } = await db
+      .prepare("SELECT * FROM sessions WHERE start != ? AND ((start < ? AND (end IS NULL OR end >= ?)) OR (start >= ? AND start < ?)) ORDER BY start")
+      .bind(session.start, to, from, dayStart(day, cfg.tz), dayEnd(day, cfg.tz))
+      .all<Session>();
+    const deye = (await deyeReadings(env, localDay(from, cfg.tz), localDay(to, cfg.tz))).filter((r) => r.ts >= from && r.ts <= to);
+    return json({ session, from, to, prev: prev?.start ?? null, next: next?.start ?? null, rows, deye, near, zones: zoneSegments(from - (from % 300), to, cfg) });
+  }
+
+  // Sessions summed per local month of their start, oldest first. Unlogged
+  // energy goes to the month its gap ended in.
+  if (request.method === "GET" && path === "/api/monthly") {
+    const { results: sessions } = await db.prepare("SELECT * FROM sessions ORDER BY start").all<Session>();
+    const { results: unlogged } = await db.prepare("SELECT * FROM unlogged ORDER BY start").all<{ start: number; end: number; kwh: number }>();
+    const months = new Map<string, Monthly>();
+    const month = (ts: number) => {
+      const key = localDay(ts, cfg.tz).slice(0, 7);
+      let m = months.get(key);
+      if (!m) months.set(key, (m = { month: key, sessions: 0, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, max_kw: 0, unlogged_kwh: 0, src: 0 }));
+      return m;
+    };
+    for (const s of sessions) {
+      const m = month(s.start);
+      m.sessions++;
+      m.kwh += s.kwh;
+      m.solar_kwh += s.solar_kwh;
+      m.grid_peak_kwh += s.grid_peak_kwh;
+      m.grid_offpeak_kwh += s.grid_offpeak_kwh;
+      m.charge_min += s.charge_min;
+      m.max_kw = Math.max(m.max_kw, s.max_kw);
+      m.src = Math.max(m.src, s.src);
+    }
+    for (const u of unlogged) month(u.end).unlogged_kwh += u.kwh;
+    return json({ rows: [...months.values()].sort((x, y) => (x.month < y.month ? -1 : 1)) });
   }
 
   if (request.method === "GET" && (path === "/api/daily" || path === "/api/sessions")) {

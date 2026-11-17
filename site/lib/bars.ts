@@ -8,6 +8,7 @@ export interface BarSeries {
 
 export interface BarOptions {
   labels: string[]; // one per group, e.g. YYYY-MM-DD
+  tick?: (label: string) => string; // text under a group, default day.month of a date
   series: BarSeries[];
   stacked?: boolean;
   unit?: string;
@@ -81,7 +82,7 @@ function draw(el: HTMLElement, o: BarOptions): void {
   for (let i = 0; i < n; i++) {
     if (i % every) continue;
     const lab = o.labels[i];
-    s += `<text x="${M.left + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--text-3)">${lab.slice(8)}.${lab.slice(5, 7)}</text>`;
+    s += `<text x="${M.left + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--text-3)">${o.tick ? o.tick(lab) : `${lab.slice(8)}.${lab.slice(5, 7)}`}</text>`;
   }
   // hover targets
   for (let i = 0; i < n; i++) {

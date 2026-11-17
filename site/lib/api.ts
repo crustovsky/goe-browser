@@ -44,6 +44,14 @@ export interface Session extends Totals {
   chip?: string | null;
 }
 
+// Sessions summed per month of their start.
+export interface Monthly extends Totals {
+  month: string; // YYYY-MM
+  sessions: number;
+  unlogged_kwh: number;
+  src?: number;
+}
+
 // Meter movement the charger's log has no session for.
 export interface Unlogged {
   start: number;
@@ -212,7 +220,7 @@ export function sessionTable(rows: Session[], tz: string, deye: boolean, unlogge
     `<th>Max kW</th><th>Mode</th><th>Source</th>${chips ? "<th>Chip</th>" : ""}</tr></thead>`;
   const session = (s: Session) => {
     const end = s.end == null ? "ongoing" : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
-    return `<tr><td><a href="/day?date=${dayOf(s.start, tz)}">${fmtDateTime(s.start, tz)}</a></td><td>${end}</td><td>${duration(s.charge_min)}</td>` +
+    return `<tr><td><a href="/session?start=${s.start}">${fmtDateTime(s.start, tz)}</a></td><td>${end}</td><td>${duration(s.charge_min)}</td>` +
       `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>` +
       `<td>${kw(s.max_kw, 1)}</td><td>${s.lmo == null ? "–" : MODE_LABEL[s.lmo] ?? s.lmo}</td><td>${sourceTag(s.src)}</td>` +
       `${chips ? `<td>${s.chip ? escapeHtml(s.chip) : "–"}</td>` : ""}</tr>`;
