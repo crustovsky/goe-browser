@@ -124,9 +124,9 @@ export function toSample(s: GoeStatus, ts: number, unit: "W" | "kW"): Sample {
 async function upsertSample(db: D1Database, r: Sample): Promise<void> {
   await db
     .prepare(
-      "INSERT INTO samples (ts, car, kw, eto_kwh, wh_kwh, amp, acu, phases, lmo, err) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO samples (ts, car, kw, eto_kwh, wh_kwh, amp, acu, phases, lmo, err, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) " +
         "ON CONFLICT(ts) DO UPDATE SET car = excluded.car, kw = excluded.kw, eto_kwh = excluded.eto_kwh, wh_kwh = excluded.wh_kwh, " +
-        "amp = excluded.amp, acu = excluded.acu, phases = excluded.phases, lmo = excluded.lmo, err = excluded.err",
+        "amp = excluded.amp, acu = excluded.acu, phases = excluded.phases, lmo = excluded.lmo, err = excluded.err, src = 0",
     )
     .bind(r.ts, r.car, r.kw, r.eto_kwh, r.wh_kwh, r.amp, r.acu, r.phases, r.lmo, r.err)
     .run();
@@ -179,25 +179,26 @@ export async function rollupRange(env: Env, cfg: Config, from: string, to: strin
     d.sessions = count?.n ?? 0;
     await db
       .prepare(
-        "INSERT INTO daily (day, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, sessions, max_kw, samples) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "INSERT INTO daily (day, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, sessions, max_kw, samples, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT(day) DO UPDATE SET kwh = excluded.kwh, solar_kwh = excluded.solar_kwh, grid_peak_kwh = excluded.grid_peak_kwh, " +
-          "grid_offpeak_kwh = excluded.grid_offpeak_kwh, charge_min = excluded.charge_min, sessions = excluded.sessions, max_kw = excluded.max_kw, samples = excluded.samples",
+          "grid_offpeak_kwh = excluded.grid_offpeak_kwh, charge_min = excluded.charge_min, sessions = excluded.sessions, max_kw = excluded.max_kw, samples = excluded.samples, src = excluded.src",
       )
-      .bind(d.day, d.kwh, d.solar_kwh, d.grid_peak_kwh, d.grid_offpeak_kwh, d.charge_min, d.sessions, d.max_kw, d.samples)
+      .bind(d.day, d.kwh, d.solar_kwh, d.grid_peak_kwh, d.grid_offpeak_kwh, d.charge_min, d.sessions, d.max_kw, d.samples, d.src)
       .run();
     days.push(day);
   }
   return days;
 }
 
+// `chip` is not written here: the log import fills it and a rollup keeps it.
 async function upsertSession(db: D1Database, s: Session): Promise<void> {
   await db
     .prepare(
-      "INSERT INTO sessions (start, end, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, max_kw, lmo, samples) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO sessions (start, end, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, max_kw, lmo, samples, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT(start) DO UPDATE SET end = excluded.end, kwh = excluded.kwh, solar_kwh = excluded.solar_kwh, grid_peak_kwh = excluded.grid_peak_kwh, " +
-        "grid_offpeak_kwh = excluded.grid_offpeak_kwh, charge_min = excluded.charge_min, max_kw = excluded.max_kw, lmo = excluded.lmo, samples = excluded.samples",
+        "grid_offpeak_kwh = excluded.grid_offpeak_kwh, charge_min = excluded.charge_min, max_kw = excluded.max_kw, lmo = excluded.lmo, samples = excluded.samples, src = excluded.src",
     )
-    .bind(s.start, s.end, s.kwh, s.solar_kwh, s.grid_peak_kwh, s.grid_offpeak_kwh, s.charge_min, s.max_kw, s.lmo, s.samples)
+    .bind(s.start, s.end, s.kwh, s.solar_kwh, s.grid_peak_kwh, s.grid_offpeak_kwh, s.charge_min, s.max_kw, s.lmo, s.samples, s.src)
     .run();
 }
 

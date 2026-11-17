@@ -28,7 +28,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, addDays, cssVar, duration, kwh, qs, sessionHead, sessionRows, setQs, solarPct, tile, todayIn, type AppConfig, type Daily, type DeyeReading, type Sample, type Session } from "../lib/api";
+  import { api, addDays, cssVar, duration, kwh, qs, sessionTable, setQs, solarPct, tile, todayIn, type AppConfig, type Daily, type DeyeReading, type Sample, type Session } from "../lib/api";
   import { uPlot, axisStyle, fitWidth, shading, tzDate, type Band, type Segment } from "../lib/charts";
 
   interface DayResponse { day: string; start: number; end: number; rows: Sample[]; deye: DeyeReading[]; sessions: Session[]; daily: Daily | null; zones: Segment[] }
@@ -102,7 +102,9 @@ import Base from "../layouts/Base.astro";
     power.setData(data);
     power.setScale("x", { min: d.start, max: d.end });
 
-    document.getElementById("info")!.textContent = d.rows.length ? `${d.rows.length} samples` : "no samples for this day";
+    // A day rebuilt from the charger's log has an estimated power curve; say so.
+    const rebuilt = d.rows.some((r) => r.src === 2) ? ", partly inferred from the inverter" : d.rows.some((r) => r.src === 1) ? ", rebuilt from the charger's log" : "";
+    document.getElementById("info")!.textContent = d.rows.length ? `${d.rows.length} samples${rebuilt}` : "no samples for this day";
     const t = d.daily;
     document.getElementById("totals")!.innerHTML = t
       ? [
@@ -114,7 +116,7 @@ import Base from "../layouts/Base.astro";
         ].join("")
       : "";
     document.getElementById("sessions")!.innerHTML = d.sessions.length
-      ? sessionHead(cfg.deye) + `<tbody>${sessionRows(d.sessions, cfg.timezone, cfg.deye)}</tbody>`
+      ? sessionTable(d.sessions, cfg.timezone, cfg.deye)
       : `<tbody><tr><td class="muted">No car connected this day.</td></tr></tbody>`;
   }
 

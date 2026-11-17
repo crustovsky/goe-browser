@@ -2,6 +2,7 @@
 
 import type { Config } from "./config";
 import { GoeClient } from "./goe";
+import { importLog } from "./import";
 import { deyeReadings, lastRun, rollupRange, runPoll, type Latest } from "./ingest";
 import { allMeta, getMetaJson } from "./meta";
 import type { Daily, Sample, Session } from "./rollup";
@@ -96,7 +97,12 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
         .prepare("SELECT * FROM sessions WHERE start >= ? AND start < ? ORDER BY start DESC")
         .bind(dayStart(from, cfg.tz), dayEnd(to, cfg.tz))
         .all<Session>();
-      return json({ from, to, rows: results });
+      // Meter movement the charger's log has no session for, see import.ts.
+      const { results: unlogged } = await db
+        .prepare("SELECT * FROM unlogged WHERE start < ? AND end >= ? ORDER BY start DESC")
+        .bind(dayEnd(to, cfg.tz), dayStart(from, cfg.tz))
+        .all<{ start: number; end: number; kwh: number }>();
+      return json({ from, to, rows: results, unlogged });
     }
     const { results } = await db.prepare("SELECT * FROM daily WHERE day >= ? AND day <= ? ORDER BY day").bind(from, to).all<Daily>();
     // One row per day, days without a sample included.
@@ -123,6 +129,17 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     return json({ from, to, days });
   }
 
+  // Rebuilds what the Worker did not see from the charger's own session log.
+  // `from` and `to` narrow it to sessions that started on those days.
+  if (request.method === "POST" && path === "/api/import") {
+    const from = url.searchParams.get("from");
+    const to = url.searchParams.get("to");
+    if ((from != null && !isDay(from)) || (to != null && !isDay(to)) || (from != null && to != null && from > to)) {
+      return json({ error: "from/to must be YYYY-MM-DD, from <= to" }, 400);
+    }
+    return json(await importLog(env, cfg, from, to));
+  }
+
   // Writes config keys to the charger: { "amp": 10, "frc": 2, ... }.
   if (request.method === "POST" && path === "/api/set") {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -142,7 +159,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
 }
 
 function emptyDaily(day: string): Daily {
-  return { day, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, sessions: 0, max_kw: 0, samples: 0 };
+  return { day, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, sessions: 0, max_kw: 0, samples: 0, src: 0 };
 }
 
 // Consecutive tariff zone segments covering [start, end), for shading the day chart.

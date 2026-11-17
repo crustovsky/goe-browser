@@ -12,6 +12,12 @@ import { dayEnd, dayStart, zoneFor } from "./time";
 
 export const CAR = { UNKNOWN: 0, IDLE: 1, CHARGING: 2, WAIT: 3, COMPLETE: 4, ERROR: 5 } as const;
 
+// Where a sample came from: polled live by the Worker, rebuilt from a session in
+// the charger's own log, or inferred from the inverter's house load for a charge
+// the log lost (see backfill.ts). Sessions and days carry the highest value of
+// their samples, so anything not measured live stays marked.
+export const SRC = { LIVE: 0, LOG: 1, INFERRED: 2 } as const;
+
 export interface Sample {
   ts: number;
   car: number | null;
@@ -23,6 +29,7 @@ export interface Sample {
   phases: number | null;
   lmo: number | null;
   err: number | null;
+  src?: number | null; // SRC, missing means live
 }
 
 // One inverter reading from deyecloud-browser. grid_kw positive = import.
@@ -42,6 +49,7 @@ export interface Totals {
   charge_min: number;
   max_kw: number;
   samples: number;
+  src: number; // SRC
 }
 
 export interface Daily extends Totals {
@@ -53,6 +61,7 @@ export interface Session extends Totals {
   start: number;
   end: number | null; // null while the car is still connected
   lmo: number | null;
+  chip?: string | null; // ID chip name, from the charger's log
 }
 
 // Power integration (when the meter value is missing) stops at this gap, so an
@@ -67,7 +76,7 @@ const MATCH_S = 600;
 export const connected = (s: Sample): boolean => s.car != null && s.car !== CAR.UNKNOWN && s.car !== CAR.IDLE;
 
 function emptyTotals(): Totals {
-  return { kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, max_kw: 0, samples: 0 };
+  return { kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, max_kw: 0, samples: 0, src: SRC.LIVE };
 }
 
 // kWh delivered between two consecutive samples.
@@ -104,6 +113,7 @@ function addInterval(t: Totals, a: Sample, b: Sample, deye: DeyeReading[], cfg: 
   else t.grid_offpeak_kwh += grid;
   if (a.car === CAR.CHARGING) t.charge_min += Math.min(b.ts - a.ts, MAX_GAP_S) / 60;
   t.max_kw = Math.max(t.max_kw, kw);
+  t.src = Math.max(t.src, a.src ?? SRC.LIVE);
   t.samples++;
 }
 
@@ -126,6 +136,7 @@ export function rollupDay(day: string, rows: Sample[], deye: DeyeReading[], cfg:
     if (b) addInterval(d, a, b, deye, cfg);
     else {
       d.max_kw = Math.max(d.max_kw, a.kw ?? 0);
+      d.src = Math.max(d.src, a.src ?? SRC.LIVE);
       d.samples++;
     }
   }
@@ -171,6 +182,7 @@ export function sessionsFrom(rows: Sample[], deye: DeyeReading[], cfg: Pick<Conf
     if (!open) continue;
     if (prev && prev.ts >= open.start) addInterval(open, prev, s, deye, cfg);
     if (s.lmo != null) open.lmo = s.lmo;
+    open.src = Math.max(open.src, s.src ?? SRC.LIVE);
     if (s.wh_kwh != null) wh = Math.max(wh, s.wh_kwh);
     if (!connected(s)) close(s.ts);
   }

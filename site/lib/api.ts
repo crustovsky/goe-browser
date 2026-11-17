@@ -9,6 +9,7 @@ export interface Sample {
   phases: number | null;
   lmo: number | null;
   err: number | null;
+  src?: number | null;
 }
 
 export interface DeyeReading {
@@ -32,12 +33,33 @@ export interface Totals {
 export interface Daily extends Totals {
   day: string;
   sessions: number;
+  src?: number; // 0 live, 1 charger log, 2 inferred
 }
 
 export interface Session extends Totals {
   start: number;
   end: number | null;
   lmo: number | null;
+  src?: number;
+  chip?: string | null;
+}
+
+// Meter movement the charger's log has no session for.
+export interface Unlogged {
+  start: number;
+  end: number;
+  kwh: number;
+}
+
+export interface ImportResult {
+  logged: number;
+  imported: number;
+  live: number;
+  inferred: number;
+  unlogged: number;
+  unloggedKwh: number;
+  samples: number;
+  days: number;
 }
 
 export interface Status {
@@ -167,18 +189,43 @@ export function tile(label: string, value: string, unit = "kWh", sub = ""): stri
   return `<div class="tile"><div class="label">${label}</div><div class="value">${value}<small>${unit}</small></div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
 }
 
-// Session rows as a table body: start, end, duration, energy, solar share, tariff split, peak power, mode.
-export function sessionRows(rows: Session[], tz: string, deye: boolean): string {
-  return rows
-    .map((s) => {
-      const end = s.end == null ? "ongoing" : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
-      return `<tr><td><a href="/day?date=${dayOf(s.start, tz)}">${fmtDateTime(s.start, tz)}</a></td><td>${end}</td><td>${duration(s.charge_min)}</td>` +
-        `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>` +
-        `<td>${kw(s.max_kw, 1)}</td><td>${s.lmo == null ? "–" : MODE_LABEL[s.lmo] ?? s.lmo}</td></tr>`;
-    })
-    .join("");
+// Where a session or a day comes from: measured live by the Worker, rebuilt
+// from the charger's own log, or inferred from the inverter's house load.
+const SOURCE: Record<number, [string, string, string]> = {
+  0: ["live", "Live", "Measured by this dashboard, minute by minute"],
+  1: ["log", "Log", "Rebuilt from the charger's own session log: energy and times are the charger's, the power curve is an estimate"],
+  2: ["inferred", "Inferred", "Missing from the charger's log: found as high house load at the inverter, energy from the charger's meter"],
+};
+
+export function sourceTag(src: number | null | undefined): string {
+  const [cls, label, title] = SOURCE[src ?? 0] ?? SOURCE[0];
+  return `<span class="tag ${cls}" title="${title}">${label}</span>`;
 }
 
-export function sessionHead(deye: boolean): string {
-  return `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th>${deye ? "<th>Solar</th>" : ""}<th>Peak</th><th>Off-peak</th><th>Max kW</th><th>Mode</th></tr></thead>`;
+// Sessions as a table: start, end, charging time, energy, solar share, tariff
+// split, peak power, mode, source and, when any session has one, the ID chip.
+// Unlogged energy is listed between the sessions it fell between.
+export function sessionTable(rows: Session[], tz: string, deye: boolean, unlogged: Unlogged[] = []): string {
+  const chips = rows.some((s) => s.chip);
+  const head =
+    `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th>${deye ? "<th>Solar</th>" : ""}<th>Peak</th><th>Off-peak</th>` +
+    `<th>Max kW</th><th>Mode</th><th>Source</th>${chips ? "<th>Chip</th>" : ""}</tr></thead>`;
+  const session = (s: Session) => {
+    const end = s.end == null ? "ongoing" : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
+    return `<tr><td><a href="/day?date=${dayOf(s.start, tz)}">${fmtDateTime(s.start, tz)}</a></td><td>${end}</td><td>${duration(s.charge_min)}</td>` +
+      `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>` +
+      `<td>${kw(s.max_kw, 1)}</td><td>${s.lmo == null ? "–" : MODE_LABEL[s.lmo] ?? s.lmo}</td><td>${sourceTag(s.src)}</td>` +
+      `${chips ? `<td>${s.chip ? escapeHtml(s.chip) : "–"}</td>` : ""}</tr>`;
+  };
+  const gap = (u: Unlogged) =>
+    `<tr class="unlogged"><td>${fmtDateTime(u.start, tz)}</td><td>${fmtDateTime(u.end, tz)}</td><td>–</td><td>${kwh(u.kwh)}</td>` +
+    `<td colspan="${(deye ? 5 : 4)}">charged some time between these two, when is not known</td>` +
+    `<td><span class="tag unlogged" title="The charger's meter moved, but its log has no session for it">Unlogged</span></td>${chips ? "<td></td>" : ""}</tr>`;
+  const all = [...rows.map((s) => ({ at: s.start, html: session(s) })), ...unlogged.map((u) => ({ at: u.start, html: gap(u) }))];
+  all.sort((a, b) => b.at - a.at);
+  return head + `<tbody>${all.map((r) => r.html).join("")}</tbody>`;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }

@@ -106,6 +106,14 @@ table.data th, table.data td { padding: 5px 8px; text-align: right; border-botto
 table.data th:first-child, table.data td:first-child { text-align: left; }
 table.data th { color: var(--text-3); font-weight: 500; }
 table.data tfoot td { font-weight: 600; }
+table.data tr.unlogged td { color: var(--text-3); }
+table.data tr.unlogged td[colspan] { text-align: left; font-style: italic; white-space: normal; }
+
+/* Source of a session or a day: live is plain, everything rebuilt is a pill. */
+.tag { font-size: 0.75rem; padding: 1px 7px; border-radius: 999px; border: 1px solid transparent; color: var(--text-3); cursor: help; }
+.tag.log { border-color: var(--border); background: var(--track); }
+.tag.inferred { border: 1px dashed var(--ev); color: var(--ev); }
+.tag.unlogged { border: 1px dashed var(--text-3); }
 .table-wrap { overflow-x: auto; }
 
 .status-ok { color: var(--good); }

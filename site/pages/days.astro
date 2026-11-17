@@ -26,10 +26,11 @@ import Base from "../layouts/Base.astro";
   <div class="card table-wrap">
     <table class="data" id="table"></table>
   </div>
+  <p class="muted small">Days marked Log were rebuilt from the charger's own session log, days marked Inferred hold a charge that the log lost and the inverter's house load gave away. Unmarked days were measured live.</p>
 </Base>
 
 <script>
-  import { api, addDays, duration, kwh, qs, setQs, solarPct, tile, todayIn, type AppConfig, type Daily } from "../lib/api";
+  import { api, addDays, duration, kwh, qs, setQs, solarPct, sourceTag, tile, todayIn, type AppConfig, type Daily } from "../lib/api";
   import { barChart } from "../lib/bars";
 
   const cfg = await api<AppConfig>("/api/config");
@@ -80,7 +81,7 @@ import Base from "../layouts/Base.astro";
     const totals = [String(sessions), kwh(total.kwh), ...(cfg.deye ? [solarPct(total)] : []), kwh(total.grid_peak_kwh), kwh(total.grid_offpeak_kwh), duration(total.charge_min), ""];
     document.getElementById("table")!.innerHTML =
       `<thead><tr><th>Day</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
-      `<tbody>${[...days].reverse().filter((d) => d.samples > 0).map((d) => `<tr><td><a href="/day?date=${d.day}">${d.day}</a></td>${cols.map(([, f]) => `<td>${f(d)}</td>`).join("")}</tr>`).join("")}</tbody>` +
+      `<tbody>${[...days].reverse().filter((d) => d.samples > 0).map((d) => `<tr><td><a href="/day?date=${d.day}">${d.day}</a>${d.src ? ` ${sourceTag(d.src)}` : ""}</td>${cols.map(([, f]) => `<td>${f(d)}</td>`).join("")}</tr>`).join("")}</tbody>` +
       `<tfoot><tr><td>Total</td>${totals.map((t) => `<td>${t}</td>`).join("")}</tr></tfoot>`;
   }
 

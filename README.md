@@ -2,11 +2,28 @@
 
 A small, self-hosted history for a go-e Charger. A Cloudflare Worker polls the go-e Cloud API every minute, keeps the samples in a D1 database and serves a few static pages: the live state with charge control, a day chart, the list of charging sessions and daily totals split by tariff zone. With [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) next to it, every charge is also split into what came from the sun and what came from the grid.
 
-Built as a sibling of deyecloud-browser: same layout, same build, same Access gate, same D1 and cron pattern.
+## Why, and what it needs
+
+The charger alone knows how much energy went into the car, not where it came from. go-e's answer to that is the go-e Controller, a separate meter for the house. This project exists because a Deye hybrid inverter already measures the same things (solar, house load, grid, battery), so the Controller was never bought: [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) collects the inverter's readings and this Worker reads them over a service binding.
+
+So it is one half of a pair, built as a sibling of deyecloud-browser: same layout, same build, same Access gate, same D1 and cron pattern. It runs without the other half, but that is not what it was made for:
+
+| | Charger only | With deyecloud-browser |
+| --- | --- | --- |
+| Live state, charge control, day chart of charging power | yes | yes |
+| Sessions and daily totals, split by tariff zone | yes | yes |
+| Solar and grid share of every charge | no, everything counts as grid | yes |
+| Solar, grid import and house load on the day chart | no | yes |
+| Charger log import: sessions | yes, with the charge assumed to start at plug-in | yes, timed by the house load |
+| Charger log import: charges the log lost | listed as unlogged energy | found and rebuilt as sessions |
+
+Any other source of inverter readings would do as well: the Worker asks the binding for `GET /api/day?date=YYYY-MM-DD` and expects `rows` of `{ ts, pv_kw, load_kw, grid_kw, battery_kw }`, power in kW, grid positive on import.
+
+## What you get
 
 - **Live**: car state, charging power against the charger's limit, allowed and requested current, phase powers and voltages, meter, mode, temperatures, the running or last session, today's totals. Start, stop, current and mode controls write to the charger through the cloud.
 - **Day**: charging power through the day with solar, grid import and house load from the inverter, peak tariff hours shaded, the day's sessions underneath
-- **Sessions**: every plug-in to unplug with energy, charging time, solar share, peak and off-peak grid energy, peak power and the charging mode
+- **Sessions**: every plug-in to unplug with energy, charging time, solar share, peak and off-peak grid energy, peak power and the charging mode. **Import charger log** fills in the time before the Worker ran from the charger's own session log, and every session says where it came from
 - **Totals**: energy per day stacked by source, and a table with every number
 - Private by default: only visitors authenticated by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) see anything
 - Light and dark mode, works on a phone
@@ -16,7 +33,7 @@ Built as a sibling of deyecloud-browser: same layout, same build, same Access ga
 
 1. In the go-e app open **Internet → Advanced settings**, switch the **Cloud API** on and copy the **API key**. Firmware 052 or later.
 2. Note the charger's **serial number** (six digits, on the label and in the app). The cloud host is `https://<serial>.api.v3.go-e.io`.
-3. Optional: a deployed deyecloud-browser in the same Cloudflare account, for the solar split.
+3. For the solar split and everything else in the right column above: a deployed deyecloud-browser in the same Cloudflare account. Without it, remove the `services` block from your wrangler config.
 
 ## Deploy
 
@@ -84,20 +101,36 @@ go-e Cloud API  <--  Worker (cron every minute)  -->  D1 (samples, sessions, dai
 
 **Sessions.** A session runs from the first sample with a car connected (charging, waiting or complete) to the first sample without one. A silence of an hour or more also ends it. The charger's own counter since the car was connected (`wh`) wins over the summed intervals when it is larger, which catches the first minute of a charge that fell before the first sample; the split is scaled to match. Totals and sessions are recomputed for the touched days after every stored sample.
 
+**Charger log.** The charger keeps a log of its sessions: start, end, energy, the meter before and after, the time current was flowing, peak power and the ID chip. `POST /api/import` (the Import charger log button on the Sessions page) reads it and writes one sample a minute for every session the Worker did not see itself, so the usual rollup produces sessions, daily totals and the tariff split for them. The log does not say when inside a session the energy flowed. With the inverter the car's power is taken as the house load minus a constant base load, chosen so the energy matches the log; without it the charge is assumed to start at plug-in and last as long as the log says current was flowing.
+
+The meter can also move between two logged sessions, when the charger lost one (a restart in the middle of a charge does that). With the inverter such a charge is found as a stretch of house load at or above half the usual charging power and rebuilt as its own session. Without it, or when the load does not explain the energy, the amount is listed as unlogged between the two sessions and stays out of the daily totals, because the day is unknown.
+
+Every sample, session and day carries its source, shown as a tag:
+
+| Source   | Meaning |
+| -------- | ------- |
+| Live     | Polled by the Worker, minute by minute. |
+| Log      | Rebuilt from the charger's log. Energy and times are the charger's, the power curve is an estimate. |
+| Inferred | Missing from the log. Energy from the charger's meter, timing from the inverter's house load. |
+| Unlogged | Meter movement that could not be placed in time. |
+
+Live samples always win: a logged session that overlaps any of them is skipped, and so is a gap. Everything the import wrote is replaced on the next run, so it is safe to repeat, for instance after an outage of the Worker. The import also copies the ID chip name onto every session the log knows, live ones included. `?from=&to=` narrows it to sessions that started on those days, which keeps a long log inside the subrequest limit of the Workers free plan: each day in range costs one call to the inverter Worker.
+
 **Control.** `POST /api/set` with `{ "amp": 10 }`, `{ "frc": 2 }` (0 neutral, 1 off, 2 on), `{ "lmo": 4 }` (3 default, 4 eco, 5 next trip) or `{ "psm": 2 }` (phases: 0 auto, 1 one, 2 three) forwards the keys to the cloud. The cloud answers 202 when it took the keys; whether the charger applied them only shows in the next status, so the Live page polls again after sending.
 
-**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/set`.
+**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/import?from=&to=`, `POST /api/set`.
 
 Other Workers in the account reach the read-only part over a service binding with `entrypoint = "Internal"`, which serves `GET /api/*` without the Access gate. The home dashboard uses it for its charger tile.
 
-**Storage.** Four D1 tables: `samples` (ts, car state, kW, meter kWh, session kWh, requested and allowed current, live phases, mode, error), `sessions` (start, end, energy, solar and grid split, charging minutes, peak power, mode), `daily` (per local day: energy, split, charging minutes, session count, peak power, sample count), `meta` (latest status, last run, counters). A year is under half a million rows.
+**Storage.** Five D1 tables: `samples` (ts, car state, kW, meter kWh, session kWh, requested and allowed current, live phases, mode, error, source), `sessions` (start, end, energy, solar and grid split, charging minutes, peak power, mode, source, ID chip), `daily` (per local day: energy, split, charging minutes, session count, peak power, sample count, source), `unlogged` (meter movement between two logged sessions that could not be placed), `meta` (latest status, last run, counters). A year is under half a million rows.
 
 **go-e Cloud API notes**, from [cloudapi-en.md](https://github.com/goecharger/go-eCharger-API-v2/blob/main/cloudapi-en.md):
 
 - One host per charger, `https://<serial>.api.v3.go-e.io`, two endpoints: `GET /api/status` and `GET /api/set`. The key goes in `Authorization: Bearer`.
 - `status` takes `filter=` (comma separated keys) and `age=` (seconds, default 30). The `last-modified` header is the data timestamp. No rate limit, but the charger does not report more often than once a second.
 - `set` takes the keys as query parameters and answers 202, 422 (all rejected), 403 (offline) or 404 (not online in the last 30 s).
-- There is no history endpoint; the cloud only holds the latest status. Hence this project.
+- There is no history endpoint for the status; the cloud only holds the latest one. Hence this project.
+- The status key `dll` is the link the app uses for its CSV export of the session log, `https://data.v3.go-e.io/export?e=<ticket>`. The same ticket opens the log as JSON at `/api/v1/direct_json?e=<ticket>`: `columns` and `data`, one row per session. That endpoint is not in the API docs. Times are in `startUnix` and `endUnix` (milliseconds); the `start` and `end` strings are UTC whatever `timezone=` says. The log holds sessions only, no power curve.
 - The key list ([apikeys-en.md](https://github.com/goecharger/go-eCharger-API-v2/blob/main/API_KEYS_FIRMWARE/apikeys-en.md)) describes `nrg` as voltages L1 to L3 and N, currents L1 to L3, powers L1 to L3, N and total, then power factors, without units. The Worker reads index 11 as the total power and 7 to 9 as the phase powers.
 
 ## Local development
@@ -115,7 +148,7 @@ The dashboard is then at `http://localhost:8787` and the Poll now button fills t
 ### Project layout
 
 ```
-worker/      Cloudflare Worker: Access gate, cron, go-e client, poll, rollups, JSON API
+worker/      Cloudflare Worker: Access gate, cron, go-e client, poll, rollups, charger log import, JSON API
 site/        Astro pages, components and client-side chart code (uPlot and a small SVG bar chart)
 test/        vitest unit tests
 scripts/     probe.mjs, the one-off raw status dump
@@ -123,7 +156,8 @@ scripts/     probe.mjs, the one-off raw status dump
 
 ## Limits
 
-- The cloud holds only the newest status, so an outage of the Worker or the charger's internet is a hole in the chart. The meter difference across the hole still lands in the totals.
+- The cloud holds only the newest status, so an outage of the Worker or the charger's internet is a hole in the chart. The meter difference across the hole still lands in the totals, and Import charger log rebuilds the sessions that fell into it.
+- Sessions rebuilt from the charger's log have an estimated power curve. Their energy and times are exact, their tariff and solar split are as good as the estimate. An inferred session can be a different large load that happened to run in the right window; the energy check only rules out the gross cases.
 - Sessions start at the first sample that saw the car, so the start time is accurate to the poll interval. Energy is not affected.
 - The solar split is only as good as the match between the charger's clock and the inverter's 5 minute readings, which lag by 5 to 10 minutes at the cloud. Expect a few percent of a session to land on the wrong side.
 

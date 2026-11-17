@@ -114,6 +114,18 @@ export class GoeClient {
     return { status, ts };
   }
 
+  // Link to the charger's session log, as the app's CSV export uses it. It
+  // carries a ticket that also opens the JSON view of the same log.
+  async exportLink(): Promise<string> {
+    const res = await this.get("/api/status", { filter: "dll", age: "86400" });
+    if (res.status === 403) throw new GoeOfflineError();
+    if (res.status === 404) throw new GoeStaleError();
+    if (!res.ok) throw new GoeHttpError(res.status, null);
+    const { dll } = (await res.json()) as { dll?: string | null };
+    if (!dll) throw new Error("charger log: the status has no export link (dll)");
+    return dll;
+  }
+
   // Sends config keys to the charger. 202 means the cloud took at least one key;
   // whether the charger applied it only shows in the next status.
   async set(params: Record<string, string>): Promise<number> {

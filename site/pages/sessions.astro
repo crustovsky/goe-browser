@@ -9,16 +9,20 @@ import Base from "../layouts/Base.astro";
     <button data-days="7">7 d</button>
     <button data-days="30">30 d</button>
     <button data-days="90">90 d</button>
+    <button data-days="365">1 y</button>
+    <button id="import" title="Reads the charger's own session log and fills in what this dashboard did not see itself">Import charger log</button>
+    <span class="muted small" id="import-msg"></span>
   </div>
   <div class="tiles" id="tiles"></div>
   <div class="card table-wrap">
     <table class="data" id="table"></table>
   </div>
   <p class="muted small">A session runs from the car being plugged in to it being unplugged. Charging time counts the minutes the charger was actually delivering power. The solar share is the part of the charge not matched by grid import at the inverter.</p>
+  <p class="muted small">Source: Live sessions were measured by this dashboard minute by minute. Log sessions were rebuilt from the charger's own session log, so the energy and the times are the charger's and the power curve is an estimate. Inferred sessions are missing from that log; the charger's meter shows the energy and the inverter's house load shows when it was drawn. Unlogged energy is meter movement that could not be placed in time, so it is in no daily total.</p>
 </Base>
 
 <script>
-  import { api, addDays, duration, kwh, qs, sessionHead, sessionRows, setQs, solarPct, tile, todayIn, type AppConfig, type Session } from "../lib/api";
+  import { api, addDays, duration, kwh, qs, sessionTable, setQs, solarPct, tile, todayIn, type AppConfig, type ImportResult, type Session, type Unlogged } from "../lib/api";
 
   const cfg = await api<AppConfig>("/api/config");
   const fromEl = document.getElementById("from") as HTMLInputElement;
@@ -29,7 +33,8 @@ import Base from "../layouts/Base.astro";
     setQs({ from, to });
     fromEl.value = from;
     toEl.value = to;
-    const { rows } = await api<{ rows: Session[] }>(`/api/sessions?from=${from}&to=${to}`);
+    const { rows, unlogged } = await api<{ rows: Session[]; unlogged: Unlogged[] }>(`/api/sessions?from=${from}&to=${to}`);
+    const lost = unlogged.reduce((a, u) => a + u.kwh, 0);
     const sum = (f: (s: Session) => number) => rows.reduce((a, s) => a + f(s), 0);
     const total = { kwh: sum((s) => s.kwh), solar_kwh: sum((s) => s.solar_kwh), grid_peak_kwh: sum((s) => s.grid_peak_kwh), grid_offpeak_kwh: sum((s) => s.grid_offpeak_kwh), charge_min: sum((s) => s.charge_min), max_kw: 0, samples: 0 };
     const n = rows.length || 1;
@@ -39,9 +44,10 @@ import Base from "../layouts/Base.astro";
       ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total))] : []),
       tile("From grid", kwh(total.grid_peak_kwh + total.grid_offpeak_kwh), "kWh", `peak ${kwh(total.grid_peak_kwh)} · off-peak ${kwh(total.grid_offpeak_kwh)}`),
       tile("Charging time", duration(total.charge_min), "", `${duration(Math.round(total.charge_min / n))} per session`),
+      ...(lost > 0 ? [tile("Unlogged", kwh(lost), "kWh", "on the meter, in no session")] : []),
     ].join("");
-    document.getElementById("table")!.innerHTML = rows.length
-      ? sessionHead(cfg.deye) + `<tbody>${sessionRows(rows, cfg.timezone, cfg.deye)}</tbody>`
+    document.getElementById("table")!.innerHTML = rows.length || unlogged.length
+      ? sessionTable(rows, cfg.timezone, cfg.deye, unlogged)
       : `<tbody><tr><td class="muted">No sessions in this range.</td></tr></tbody>`;
   }
 
@@ -52,5 +58,23 @@ import Base from "../layouts/Base.astro";
   for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-days]")) {
     b.addEventListener("click", () => load(addDays(today, 1 - Number(b.dataset.days)), today));
   }
+
+  const importEl = document.getElementById("import") as HTMLButtonElement;
+  const importMsg = document.getElementById("import-msg")!;
+  importEl.addEventListener("click", async () => {
+    importEl.disabled = true;
+    importMsg.textContent = "Reading the charger's log…";
+    try {
+      const r = await api<ImportResult>("/api/import", { method: "POST" });
+      importMsg.textContent =
+        `${r.logged} sessions in the log: ${r.imported} imported, ${r.live} already measured live, ${r.inferred} lost charges found` +
+        (r.unlogged ? `, ${kwh(r.unloggedKwh)} kWh not placed` : "");
+      if (fromEl.value && toEl.value) await load(fromEl.value, toEl.value);
+    } catch (e) {
+      importMsg.textContent = `Import failed: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      importEl.disabled = false;
+    }
+  });
   load(qs("from") ?? addDays(today, -29), qs("to") ?? today);
 </script>
