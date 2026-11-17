@@ -4,10 +4,10 @@ import Base from "../layouts/Base.astro";
 <Base title="Day" current="day">
   <h1>Day</h1>
   <div class="toolbar">
-    <button id="prev" title="Previous day">‹</button>
+    <button id="prev" title="Previous day with a charge">‹</button>
     <input type="date" id="date" />
-    <button id="next" title="Next day">›</button>
-    <button id="today">Today</button>
+    <button id="next" title="Next day with a charge">›</button>
+    <button id="latest" title="The most recent day with a charge">Latest</button>
     <span class="muted small" id="info"></span>
   </div>
   <div class="card">
@@ -28,7 +28,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, addDays, cssVar, duration, kwh, qs, sessionTable, setQs, solarPct, tile, todayIn, type AppConfig, type Daily, type DeyeReading, type Sample, type Session } from "../lib/api";
+  import { api, cssVar, duration, kwh, qs, sessionTable, setQs, solarPct, tile, todayIn, type AppConfig, type Daily, type DeyeReading, type Sample, type Session } from "../lib/api";
   import { uPlot, axisStyle, fitWidth, shading, tzDate, type Band, type Segment } from "../lib/charts";
 
   interface DayResponse { day: string; start: number; end: number; rows: Sample[]; deye: DeyeReading[]; sessions: Session[]; daily: Daily | null; zones: Segment[] }
@@ -73,7 +73,24 @@ import Base from "../layouts/Base.astro";
   );
   fitWidth(powerEl, [power]);
 
+  // Only days with a charge are shown: the arrows step from one to the next,
+  // and a date without one leads to the nearest day that has one.
+  const { days } = await api<{ days: string[] }>("/api/days");
+  const prevEl = document.getElementById("prev") as HTMLButtonElement;
+  const nextEl = document.getElementById("next") as HTMLButtonElement;
+  const before = (day: string) => days.filter((d) => d < day).pop();
+  const after = (day: string) => days.find((d) => d > day);
+  let skipped = "";
+
+  function show(day: string) {
+    const target = days.includes(day) ? day : before(day) ?? after(day);
+    skipped = target && target !== day ? `no charging on ${day}, showing ${target} · ` : "";
+    return load(target ?? day);
+  }
+
   async function load(day: string) {
+    prevEl.disabled = !before(day);
+    nextEl.disabled = !after(day);
     setQs({ date: day });
     dateEl.value = day;
     const d = await api<DayResponse>(`/api/day?date=${day}`);
@@ -104,7 +121,7 @@ import Base from "../layouts/Base.astro";
 
     // A day rebuilt from the charger's log has an estimated power curve; say so.
     const rebuilt = d.rows.some((r) => r.src === 2) ? ", partly inferred from the inverter" : d.rows.some((r) => r.src === 1) ? ", rebuilt from the charger's log" : "";
-    document.getElementById("info")!.textContent = d.rows.length ? `${d.rows.length} samples${rebuilt}` : "no samples for this day";
+    document.getElementById("info")!.textContent = skipped + (d.rows.length ? `${d.rows.length} samples${rebuilt}` : days.length ? "no samples for this day" : "no charging recorded yet");
     const t = d.daily;
     document.getElementById("totals")!.innerHTML = t
       ? [
@@ -122,9 +139,10 @@ import Base from "../layouts/Base.astro";
 
   const today = todayIn(cfg.timezone);
   dateEl.max = today;
-  dateEl.addEventListener("change", () => dateEl.value && load(dateEl.value));
-  document.getElementById("prev")!.addEventListener("click", () => load(addDays(dateEl.value, -1)));
-  document.getElementById("next")!.addEventListener("click", () => load(addDays(dateEl.value, 1)));
-  document.getElementById("today")!.addEventListener("click", () => load(today));
-  load(qs("date") ?? today);
+  if (days.length) dateEl.min = days[0];
+  dateEl.addEventListener("change", () => dateEl.value && show(dateEl.value));
+  prevEl.addEventListener("click", () => show(before(dateEl.value) ?? dateEl.value));
+  nextEl.addEventListener("click", () => show(after(dateEl.value) ?? dateEl.value));
+  document.getElementById("latest")!.addEventListener("click", () => show(today));
+  show(qs("date") ?? today);
 </script>

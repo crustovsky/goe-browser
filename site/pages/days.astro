@@ -26,7 +26,7 @@ import Base from "../layouts/Base.astro";
   <div class="card table-wrap">
     <table class="data" id="table"></table>
   </div>
-  <p class="muted small">Days marked Log were rebuilt from the charger's own session log, days marked Inferred hold a charge that the log lost and the inverter's house load gave away. Unmarked days were measured live.</p>
+  <p class="muted small">Only days with a charge are listed. Days marked Log were rebuilt from the charger's own session log, days marked Inferred hold a charge that the log lost and the inverter's house load gave away. Unmarked days were measured live.</p>
 </Base>
 
 <script>
@@ -43,8 +43,11 @@ import Base from "../layouts/Base.astro";
     setQs({ from, to });
     fromEl.value = from;
     toEl.value = to;
-    const { rows: days } = await api<{ rows: Daily[] }>(`/api/daily?from=${from}&to=${to}`); // one row per day
+    // Only days with a charge: the rest is the inverter dashboard's business.
+    const { rows } = await api<{ rows: Daily[] }>(`/api/daily?from=${from}&to=${to}`);
+    const days = rows.filter((d) => d.kwh > 0 || d.sessions > 0);
     const labels = days.map((d) => d.day);
+    document.getElementById("energy")!.hidden = !days.length;
 
     barChart(document.getElementById("energy")!, {
       labels,
@@ -62,7 +65,7 @@ import Base from "../layouts/Base.astro";
     const sessions = sum((d) => d.sessions);
     const grid = total.grid_peak_kwh + total.grid_offpeak_kwh;
     document.getElementById("tiles")!.innerHTML = [
-      tile("Charged", kwh(total.kwh), "kWh", `${kwh(total.kwh / days.length)} kWh/day`),
+      tile("Charged", kwh(total.kwh), "kWh", `${days.length} charging day${days.length === 1 ? "" : "s"} · ${kwh(total.kwh / (days.length || 1))} kWh each`),
       ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total))] : []),
       tile("Grid peak", kwh(total.grid_peak_kwh), "kWh", `${grid > 0 ? Math.round((100 * total.grid_peak_kwh) / grid) : 0}% of grid energy`),
       tile("Grid off-peak", kwh(total.grid_offpeak_kwh)),
@@ -79,9 +82,10 @@ import Base from "../layouts/Base.astro";
       ["Max kW", (d) => (d.max_kw ? d.max_kw.toFixed(1) : "–")],
     ];
     const totals = [String(sessions), kwh(total.kwh), ...(cfg.deye ? [solarPct(total)] : []), kwh(total.grid_peak_kwh), kwh(total.grid_offpeak_kwh), duration(total.charge_min), ""];
-    document.getElementById("table")!.innerHTML =
-      `<thead><tr><th>Day</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
-      `<tbody>${[...days].reverse().filter((d) => d.samples > 0).map((d) => `<tr><td><a href="/day?date=${d.day}">${d.day}</a>${d.src ? ` ${sourceTag(d.src)}` : ""}</td>${cols.map(([, f]) => `<td>${f(d)}</td>`).join("")}</tr>`).join("")}</tbody>` +
+    document.getElementById("table")!.innerHTML = !days.length
+      ? `<tbody><tr><td class="muted">No charging in this range.</td></tr></tbody>`
+      : `<thead><tr><th>Day</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
+      `<tbody>${[...days].reverse().map((d) => `<tr><td><a href="/day?date=${d.day}">${d.day}</a>${d.src ? ` ${sourceTag(d.src)}` : ""}</td>${cols.map(([, f]) => `<td>${f(d)}</td>`).join("")}</tr>`).join("")}</tbody>` +
       `<tfoot><tr><td>Total</td>${totals.map((t) => `<td>${t}</td>`).join("")}</tr></tfoot>`;
   }
 

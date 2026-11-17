@@ -76,12 +76,12 @@ function draw(el: HTMLElement, o: BarOptions): void {
       if (o.stacked) acc += v;
     });
   }
-  // x labels: day number, thinned to avoid collisions
-  const every = Math.max(1, Math.ceil((n * 26) / pw));
+  // x labels: day and month, since the days need not be consecutive; thinned to avoid collisions
+  const every = Math.max(1, Math.ceil((n * 40) / pw));
   for (let i = 0; i < n; i++) {
     if (i % every) continue;
     const lab = o.labels[i];
-    s += `<text x="${M.left + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--text-3)">${lab.slice(-2)}</text>`;
+    s += `<text x="${M.left + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--text-3)">${lab.slice(8)}.${lab.slice(5, 7)}</text>`;
   }
   // hover targets
   for (let i = 0; i < n; i++) {

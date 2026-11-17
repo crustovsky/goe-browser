@@ -22,9 +22,9 @@ Any other source of inverter readings would do as well: the Worker asks the bind
 ## What you get
 
 - **Live**: car state, charging power against the charger's limit, allowed and requested current, phase powers and voltages, meter, mode, temperatures, the running or last session, today's totals. Start, stop, current and mode controls write to the charger through the cloud.
-- **Day**: charging power through the day with solar, grid import and house load from the inverter, peak tariff hours shaded, the day's sessions underneath
+- **Day**: charging power through the day with solar, grid import and house load from the inverter, peak tariff hours shaded, the day's sessions underneath. Only days with a charge are shown: the arrows step from one to the next and a date without one leads to the nearest that has one
 - **Sessions**: every plug-in to unplug with energy, charging time, solar share, peak and off-peak grid energy, peak power and the charging mode. **Import charger log** fills in the time before the Worker ran from the charger's own session log, and every session says where it came from
-- **Totals**: energy per day stacked by source, and a table with every number
+- **Totals**: energy per charging day stacked by source, and a table with every number. Days without a charge are left out; the house as a whole is deyecloud-browser's subject
 - Private by default: only visitors authenticated by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) see anything
 - Light and dark mode, works on a phone
 - Fits in the free tiers of Workers and D1: 1,440 cloud calls and at most 1,440 D1 rows a day
@@ -118,7 +118,7 @@ Live samples always win: a logged session that overlaps any of them is skipped, 
 
 **Control.** `POST /api/set` with `{ "amp": 10 }`, `{ "frc": 2 }` (0 neutral, 1 off, 2 on), `{ "lmo": 4 }` (3 default, 4 eco, 5 next trip) or `{ "psm": 2 }` (phases: 0 auto, 1 one, 2 three) forwards the keys to the cloud. The cloud answers 202 when it took the keys; whether the charger applied them only shows in the next status, so the Live page polls again after sending.
 
-**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/import?from=&to=`, `POST /api/set`.
+**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/days` (the days with a charge), `GET /api/daily?from=&to=`, `GET /api/sessions?from=&to=`, `POST /api/poll` (at most every 10 s), `POST /api/rollup?from=&to=`, `POST /api/import?from=&to=`, `POST /api/set`.
 
 Other Workers in the account reach the read-only part over a service binding with `entrypoint = "Internal"`, which serves `GET /api/*` without the Access gate. The home dashboard uses it for its charger tile.
 

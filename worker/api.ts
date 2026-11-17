@@ -87,6 +87,13 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     return json({ day, start, end, rows, deye, sessions, daily, zones: zoneSegments(start, end, cfg) });
   }
 
+  // Days with a car connected or energy delivered, oldest first. The Day page
+  // steps through these and skips the rest.
+  if (request.method === "GET" && path === "/api/days") {
+    const { results } = await db.prepare("SELECT day FROM daily WHERE kwh > 0 OR sessions > 0 ORDER BY day").all<{ day: string }>();
+    return json({ days: results.map((r) => r.day) });
+  }
+
   if (request.method === "GET" && (path === "/api/daily" || path === "/api/sessions")) {
     const to = url.searchParams.get("to") ?? localDay(now, cfg.tz);
     const from = url.searchParams.get("from") ?? addDays(to, -29);
