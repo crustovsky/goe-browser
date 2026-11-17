@@ -6,7 +6,7 @@
 import type { Config } from "./config";
 import { GoeClient, GoeHttpError, GoeOfflineError, GoeStaleError, type GoeStatus } from "./goe";
 import { deleteMeta, getMeta, getMetaJson, setMeta } from "./meta";
-import { CAR, MAX_GAP_S, rollupDay, sessionsFrom, type DeyeReading, type Sample, type Session } from "./rollup";
+import { CAR, MAX_GAP_S, connected, rollupDay, sessionsFrom, type DeyeReading, type Sample, type Session } from "./rollup";
 import { addDays, dayEnd, dayStart, localDay, localParts } from "./time";
 
 const IDLE_EVERY_MIN = 5;
@@ -26,6 +26,7 @@ export interface PollResult {
   stored: boolean;
   ts?: number;
   days?: string[];
+  ended?: boolean; // the car was connected at the last sample and is gone now
   error?: string;
 }
 
@@ -53,6 +54,7 @@ export async function runPoll(env: Env, cfg: Config, reason: string): Promise<Po
     // The unplug moment is worth a row too, hence the look at the previous sample.
     const prev = await getMetaJson<Sample>(db, "last_sample");
     const quiet = sample.car === CAR.IDLE && (prev == null || prev.car === CAR.IDLE);
+    if (prev != null && connected(prev) && sample.car === CAR.IDLE) result.ended = true;
     if (!quiet || localParts(nowS(), cfg.tz).minute % IDLE_EVERY_MIN === 0) {
       await upsertSample(db, sample);
       await setMeta(db, "last_sample", sample);

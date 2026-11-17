@@ -10,7 +10,7 @@ import Base from "../layouts/Base.astro";
     <button data-days="30">30 d</button>
     <button data-days="90">90 d</button>
     <button data-days="365">1 y</button>
-    <button id="import" title="Reads the charger's own session log and fills in what this dashboard did not see itself">Import charger log</button>
+    <button id="import" title="The charger's own session log is imported automatically. This starts it over from the beginning, which takes a few minutes.">Rebuild from charger log</button>
     <span class="muted small" id="import-msg"></span>
   </div>
   <div class="tiles" id="tiles"></div>
@@ -22,7 +22,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, addDays, duration, kwh, qs, sessionTable, setQs, solarPct, tile, todayIn, type AppConfig, type ImportResult, type Session, type Unlogged } from "../lib/api";
+  import { api, addDays, duration, kwh, qs, sessionTable, setQs, solarPct, tile, timeAgo, todayIn, fmtDateTime, type AppConfig, type ImportState, type Session, type Unlogged } from "../lib/api";
 
   const cfg = await api<AppConfig>("/api/config");
   const fromEl = document.getElementById("from") as HTMLInputElement;
@@ -59,30 +59,38 @@ import Base from "../layouts/Base.astro";
     b.addEventListener("click", () => load(addDays(today, 1 - Number(b.dataset.days)), today));
   }
 
+  // The charger's log is imported by the cron on its own, a few days of log a
+  // minute. This line says where it stands; the button starts it over.
   const importEl = document.getElementById("import") as HTMLButtonElement;
   const importMsg = document.getElementById("import-msg")!;
+  let watching: number | undefined;
+
+  async function importStatus() {
+    const { now, import: st } = await api<{ now: number; import: ImportState | null }>("/api/status");
+    const reached = st?.after != null ? `, reached ${fmtDateTime(st.after, cfg.timezone)}` : "";
+    const wasRunning = watching != null;
+    clearTimeout(watching);
+    watching = undefined;
+    if (!st) importMsg.textContent = "Charger log: the first import starts within a minute";
+    else if (st.error) importMsg.textContent = `Charger log: ${st.error}, trying again ${st.retryAt && st.retryAt > now ? `in ${Math.ceil((st.retryAt - now) / 60)} min` : "shortly"}`;
+    else if (st.running) importMsg.textContent = `Charger log: importing, ${st.sessions} sessions so far${reached}`;
+    else importMsg.textContent = `Charger log: up to date, checked ${timeAgo(st.checkedAt, now)}`;
+    if (!st || st.running || st.error) watching = window.setTimeout(importStatus, 20000);
+    else if (wasRunning && fromEl.value && toEl.value) await load(fromEl.value, toEl.value);
+  }
+
   importEl.addEventListener("click", async () => {
     importEl.disabled = true;
-    importMsg.textContent = "Reading the charger's log…";
     try {
-      // The import runs in passes; each answer says where the next one starts.
-      const r = { logged: 0, imported: 0, live: 0, inferred: 0, unlogged: 0, unloggedKwh: 0 };
-      let after: number | null = null;
-      do {
-        const pass: ImportResult = await api<ImportResult>(`/api/import${after == null ? "" : `?after=${after}`}`, { method: "POST" });
-        for (const k of Object.keys(r) as (keyof typeof r)[]) r[k] += pass[k];
-        after = pass.next;
-        if (after != null) importMsg.textContent = `Reading the charger's log… ${r.logged} sessions so far`;
-      } while (after != null);
-      importMsg.textContent =
-        `${r.logged} sessions in the log: ${r.imported} imported, ${r.live} already measured live, ${r.inferred} lost charges found` +
-        (r.unlogged ? `, ${kwh(r.unloggedKwh)} kWh not placed` : "");
-      if (fromEl.value && toEl.value) await load(fromEl.value, toEl.value);
+      await api("/api/import", { method: "POST" });
+      watching = window.setTimeout(() => {}, 0); // so the table reloads when the run ends
+      await importStatus();
     } catch (e) {
-      importMsg.textContent = `Import failed: ${e instanceof Error ? e.message : String(e)}`;
+      importMsg.textContent = `Could not start the import: ${e instanceof Error ? e.message : String(e)}`;
     } finally {
       importEl.disabled = false;
     }
   });
+  importStatus().catch(() => {});
   load(qs("from") ?? addDays(today, -29), qs("to") ?? today);
 </script>

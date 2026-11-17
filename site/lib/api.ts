@@ -51,16 +51,15 @@ export interface Unlogged {
   kwh: number;
 }
 
-export interface ImportResult {
-  logged: number;
-  imported: number;
-  live: number;
-  inferred: number;
-  unlogged: number;
-  unloggedKwh: number;
-  samples: number;
-  days: number;
-  next: number | null;
+// Where the automatic import of the charger's log stands.
+export interface ImportState {
+  running: boolean;
+  after: number | null; // the log is done up to this session start
+  checkedAt: number;
+  due?: number;
+  sessions: number;
+  error?: string;
+  retryAt?: number;
 }
 
 export interface Status {

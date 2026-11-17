@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { handleApi } from "./api";
 import { loadConfig } from "./config";
+import { importTick, noteSessionEnd } from "./import";
 import { runPoll } from "./ingest";
 import { ensureSchema } from "./schema";
 import { serveSite } from "./site";
@@ -34,6 +35,14 @@ export default {
     await ensureSchema(env.DB);
     const result = await runPoll(env, cfg, "cron");
     console.log(JSON.stringify({ message: "poll", ...result }));
+    // The charger's log fills in what the polls did not see, a little per run.
+    try {
+      if (result.ended) await noteSessionEnd(env.DB);
+      const state = await importTick(env, cfg);
+      if (state) console.log(JSON.stringify({ message: "import", ...state }));
+    } catch (e) {
+      console.error(JSON.stringify({ message: "import failed", error: e instanceof Error ? e.message : String(e) }));
+    }
   },
 } satisfies ExportedHandler<Env>;
 

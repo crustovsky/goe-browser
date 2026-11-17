@@ -2,7 +2,7 @@
 
 import type { Config } from "./config";
 import { GoeClient } from "./goe";
-import { importLog } from "./import";
+import { restartImport } from "./import";
 import { deyeReadings, lastRun, rollupRange, runPoll, type Latest } from "./ingest";
 import { allMeta, getMetaJson } from "./meta";
 import type { Daily, Sample, Session } from "./rollup";
@@ -57,6 +57,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       now,
       lastRun: parse("last_run"),
       cloudError: parse("cloud_error"),
+      import: parse("import_state"),
       backoffUntil: Number(meta.backoff_until) || null,
       apiCalls: calls,
       rateLimitHeaders: parse("ratelimit_headers"),
@@ -137,12 +138,10 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
   }
 
   // Rebuilds what the Worker did not see from the charger's own session log.
-  // One pass per call: repeat with `after` set to the `next` of the answer
-  // until that is null.
+  // The import runs by itself from the cron; this starts it over from the
+  // beginning of the log. Progress is in /api/status.
   if (request.method === "POST" && path === "/api/import") {
-    const after = url.searchParams.get("after");
-    if (after != null && !/^\d+$/.test(after)) return json({ error: "after must be unix seconds" }, 400);
-    return json(await importLog(env, cfg, after == null ? null : Number(after)));
+    return json(await restartImport(db));
   }
 
   // Writes config keys to the charger: { "amp": 10, "frc": 2, ... }.
