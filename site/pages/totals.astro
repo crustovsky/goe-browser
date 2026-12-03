@@ -22,7 +22,15 @@ import Base from "../layouts/Base.astro";
   <div class="card table-wrap">
     <table class="data" id="table"></table>
   </div>
-  <p class="note">Every session counts in the month it started. Unlogged energy is on the charger's meter but in no session, so it is listed apart and is in none of the other columns.</p>
+  <details class="help">
+    <summary>How to read this table</summary>
+    <dl>
+      <dt>Month</dt><dd>Every session counts in the month it started. The name opens that month's sessions.</dd>
+      <dt>Split</dt><dd data-deye>Solar, battery, grid off-peak and grid peak as shares of the month's energy.</dd><dd data-flat>Grid off-peak and grid peak as shares of the month's energy.</dd>
+      <dt data-cost>Cost</dt><dd data-cost data-deye>Grid energy at the zone prices, plus what the grid energy stored in the battery had cost. Solar counts as free.</dd><dd data-cost data-flat>Grid energy at the zone prices.</dd>
+      <dt><span class="tag unlogged">Unlogged</span></dt><dd>On the charger's meter but in no session, so it is listed apart and is in none of the other columns.</dd>
+    </dl>
+  </details>
 </Base>
 
 <script>
@@ -30,7 +38,7 @@ import Base from "../layouts/Base.astro";
   import { barChart } from "../lib/bars";
 
   const cfg = await api<AppConfig>("/api/config");
-  if (!cfg.deye) for (const el of document.querySelectorAll("[data-deye]")) el.remove();
+  for (const el of document.querySelectorAll(cfg.deye ? "[data-flat]" : "[data-deye]")) el.remove();
 
   // "2026-09" -> "Sep 26"
   const short = (m: string) => new Intl.DateTimeFormat("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
@@ -65,6 +73,7 @@ import Base from "../layouts/Base.astro";
   // Cost appears only with TARIFF set. The average is over all energy charged in
   // the priced months, solar included: the number to compare with petrol.
   const currency = cfg.tariff?.currency;
+  if (!currency) for (const el of document.querySelectorAll("[data-cost]")) el.remove();
   const priced = months.filter((m) => m.cost);
   const cost = priced.reduce((s, m) => s + m.cost!.total, 0);
   const pricedKwh = priced.reduce((s, m) => s + m.kwh, 0);
