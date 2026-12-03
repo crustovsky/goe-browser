@@ -3,7 +3,7 @@
 //
 // Why not Workers static assets: Workers with assets run behind an internal router
 // that does not pass ctx.access to the Worker, so the "private unless Access
-// authenticated" check would always fail. The site is about 100 KB, so it simply
+// authenticated" check would always fail. The site is under 300 KB, fonts included, so it simply
 // ships inside the Worker bundle instead.
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";

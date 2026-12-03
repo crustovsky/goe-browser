@@ -15,7 +15,7 @@ export function axisStyle(): Partial<uPlot.Axis> {
     stroke: cssVar("--text-3"),
     grid: { stroke: cssVar("--border"), width: 1 },
     ticks: { stroke: cssVar("--border"), width: 1 },
-    font: "12px system-ui, sans-serif",
+    font: `11px ${cssVar("--mono")}`,
   };
 }
 

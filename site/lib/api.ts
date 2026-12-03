@@ -157,9 +157,9 @@ export function money(v: number | null | undefined, currency: string): string {
   return v == null ? "–" : new Intl.NumberFormat(undefined, { style: "currency", currency }).format(v);
 }
 
-// "worth 1,20 zł exported" when the tariff values export, for the line under a cost.
+// "solar worth 1,20 zł if exported" when the tariff values export, for the line under a cost.
 export function solarWorth(c: Cost | null | undefined, currency: string): string {
-  return c?.solar_value ? `solar worth ${money(c.solar_value, currency)} exported` : "";
+  return c?.solar_value ? `${nw(`solar worth ${money(c.solar_value, currency)}`)} ${nw("if exported")}` : "";
 }
 
 // Share of a charge that came straight from the panels, as "68%". Needs the inverter.
@@ -171,8 +171,8 @@ export function solarPct(t: Totals | null | undefined): string {
 // Tile for the part of a charge that came out of the house battery, with what
 // the grid energy stored in it had cost when prices are known.
 export function batteryTile(t: Totals & { cost?: Cost | null }, currency?: string): string {
-  const paid = t.cost && currency ? `${money(t.cost.battery, currency)} of grid energy in it` : "";
-  return tile("From battery", kwh(t.battery_kwh ?? 0), "kWh", paid);
+  const paid = t.cost && currency ? `<span title="What the grid energy stored in the battery had cost">${nw(money(t.cost.battery, currency))} ${nw("of grid energy")}</span>` : "";
+  return tile("From battery", kwh(t.battery_kwh ?? 0), "kWh", paid, "battery");
 }
 
 // 75 -> "1 h 15 min", 20 -> "20 min"
@@ -224,8 +224,73 @@ export function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-export function tile(label: string, value: string, unit = "kWh", sub = ""): string {
-  return `<div class="tile"><div class="label">${label}</div><div class="value">${value}<small>${unit}</small></div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
+// Source of energy, in the order the bars stack: the colour token and the name.
+export const SOURCES = {
+  solar: ["--pv", "Solar"],
+  battery: ["--battery", "Battery"],
+  offpeak: ["--grid-2", "Grid off-peak"],
+  peak: ["--grid", "Grid peak"],
+  grid: ["--grid", "Grid"],
+  ev: ["--ev", "Charged"],
+} as const;
+export type SourceKey = keyof typeof SOURCES;
+
+// Small square in a source's colour, for labels, legends and table headers.
+export function sw(key: SourceKey): string {
+  return `<i class="sw" style="--c:var(${SOURCES[key][0]})"></i>`;
+}
+
+// Text that must stay on one line; a caption wraps only between these.
+export function nw(text: string): string {
+  return `<span class="nw">${text}</span>`;
+}
+
+// A number with its unit set smaller: 9.2 kWh.
+export function val(value: string, unit = ""): string {
+  return unit ? `${value}<small>${unit}</small>` : value;
+}
+
+// duration() with the units set smaller, for headline values.
+export function durationHtml(min: number): string {
+  return min >= 60 ? `${val(String(Math.floor(min / 60)), "h")} ${val(String(min % 60).padStart(2, "0"), "min")}` : val(String(min), "min");
+}
+
+// A tile: label, value, unit and a caption. With a source it carries that source's colour.
+export function tile(label: string, value: string, unit = "kWh", sub = "", source?: SourceKey): string {
+  return `<div class="tile${source ? " src" : ""}"${source ? ` style="--c:var(${SOURCES[source][0]})"` : ""}><div class="label">${label}</div>` +
+    `<div class="value">${val(value, unit)}</div><div class="sub">${sub}</div></div>`;
+}
+
+// One fact as a quiet label over its value, for the cards of the Live page.
+export function stat(label: string, value: string, sub = ""): string {
+  return `<div class="stat"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
+}
+
+// The parts a charge is made of, in stacking order. Without the inverter it is grid only.
+export function splitParts(t: Totals, deye: boolean): { key: SourceKey; kwh: number }[] {
+  return [
+    ...(deye ? [{ key: "solar" as const, kwh: t.solar_kwh }, { key: "battery" as const, kwh: t.battery_kwh ?? 0 }] : []),
+    { key: "offpeak" as const, kwh: t.grid_offpeak_kwh },
+    { key: "peak" as const, kwh: t.grid_peak_kwh },
+  ];
+}
+
+// A charge as one stacked bar: panels, battery, grid off-peak, grid peak.
+export function splitBar(t: Totals, deye: boolean, size: "sm" | "lg" = "sm"): string {
+  const parts = splitParts(t, deye).filter((p) => p.kwh > 0.005);
+  const sum = parts.reduce((a, p) => a + p.kwh, 0);
+  const text = parts.map((p) => `${SOURCES[p.key][1]} ${kwh(p.kwh)} kWh (${Math.round((100 * p.kwh) / sum)}%)`).join(", ") || "No energy";
+  return `<span class="split ${size}" role="img" aria-label="${text}" title="${text}">` +
+    parts.map((p) => `<i style="flex-grow:${p.kwh.toFixed(3)};--c:var(${SOURCES[p.key][0]})"></i>`).join("") + `</span>`;
+}
+
+// The same parts as a legend with energy and share, for under a large bar.
+export function splitLegend(t: Totals, deye: boolean): string {
+  const parts = splitParts(t, deye);
+  const sum = parts.reduce((a, p) => a + p.kwh, 0);
+  return `<ul class="split-legend">${parts
+    .map((p) => `<li${p.kwh > 0.005 ? "" : ` class="zero"`}>${sw(p.key)}<span>${SOURCES[p.key][1]}</span><b>${val(kwh(p.kwh), "kWh")}</b><em>${sum > 0 ? Math.round((100 * p.kwh) / sum) : 0}%</em></li>`)
+    .join("")}</ul>`;
 }
 
 // Where a session or a day comes from: measured live by the Worker, rebuilt
@@ -241,26 +306,32 @@ export function sourceTag(src: number | null | undefined): string {
   return `<span class="tag ${cls}" title="${title}">${label}</span>`;
 }
 
-// Sessions as a table: start, end, charging time, energy, solar share, tariff
-// split, peak power, mode, source and, when any session has one, the ID chip.
-// Unlogged energy is listed between the sessions it fell between. With a
-// currency (TARIFF is set) there is a cost column too.
+// A table cell with a number; zeros are set quieter so the rest stands out.
+export function num(text: string): string {
+  return `<td${/^(0(\.0+)?%?|–)$/.test(text) ? ` class="zero"` : ""}>${text}</td>`;
+}
+
+// Sessions as a table: start, end, charging time, energy, the split as a bar,
+// solar share, battery, tariff split, peak power, mode, source and, when any
+// session has one, the ID chip. Unlogged energy is listed between the sessions
+// it fell between. With a currency (TARIFF is set) there is a cost column too.
 export function sessionTable(rows: Session[], tz: string, deye: boolean, unlogged: Unlogged[] = [], currency?: string): string {
   const chips = rows.some((s) => s.chip);
   const head =
-    `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th>${deye ? "<th>Solar</th><th>Battery</th>" : ""}<th>Peak</th><th>Off-peak</th>${currency ? "<th>Cost</th>" : ""}` +
-    `<th>Max kW</th><th>Mode</th><th>Source</th>${chips ? "<th>Chip</th>" : ""}</tr></thead>`;
+    `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th><th class="l">Split</th>${deye ? `<th>${sw("solar")}Solar</th><th>${sw("battery")}Battery</th>` : ""}` +
+    `<th>${sw("peak")}Peak</th><th>${sw("offpeak")}Off-peak</th>${currency ? "<th>Cost</th>" : ""}` +
+    `<th>Max kW</th><th class="l">Mode</th><th class="l">Source</th>${chips ? `<th class="l">Chip</th>` : ""}</tr></thead>`;
   const session = (s: Session) => {
-    const end = s.end == null ? "ongoing" : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
+    const end = s.end == null ? `<span class="tag now">ongoing</span>` : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
     return `<tr><td><a href="/session?start=${s.start}">${fmtDateTime(s.start, tz)}</a></td><td>${end}</td><td>${duration(s.charge_min)}</td>` +
-      `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td><td>${kwh(s.battery_kwh ?? 0)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>${currency ? `<td>${money(s.cost?.total, currency)}</td>` : ""}` +
-      `<td>${kw(s.max_kw, 1)}</td><td>${s.lmo == null ? "–" : MODE_LABEL[s.lmo] ?? s.lmo}</td><td>${sourceTag(s.src)}</td>` +
-      `${chips ? `<td>${s.chip ? escapeHtml(s.chip) : "–"}</td>` : ""}</tr>`;
+      `<td class="strong">${kwh(s.kwh)}</td><td class="l">${splitBar(s, deye)}</td>${deye ? num(solarPct(s)) + num(kwh(s.battery_kwh ?? 0)) : ""}${num(kwh(s.grid_peak_kwh))}${num(kwh(s.grid_offpeak_kwh))}${currency ? num(money(s.cost?.total, currency)) : ""}` +
+      `${num(kw(s.max_kw, 1))}<td class="l">${s.lmo == null ? "–" : MODE_LABEL[s.lmo] ?? s.lmo}</td><td class="l">${sourceTag(s.src)}</td>` +
+      `${chips ? `<td class="l">${s.chip ? escapeHtml(s.chip) : "–"}</td>` : ""}</tr>`;
   };
   const gap = (u: Unlogged) =>
-    `<tr class="unlogged"><td>${fmtDateTime(u.start, tz)}</td><td>${fmtDateTime(u.end, tz)}</td><td>–</td><td>${kwh(u.kwh)}</td>` +
-    `<td colspan="${(deye ? 6 : 4) + (currency ? 1 : 0)}">charged some time between these two, when is not known</td>` +
-    `<td><span class="tag unlogged" title="The charger's meter moved, but its log has no session for it">Unlogged</span></td>${chips ? "<td></td>" : ""}</tr>`;
+    `<tr class="unlogged"><td>${fmtDateTime(u.start, tz)}</td><td>${fmtDateTime(u.end, tz)}</td><td>–</td><td class="strong">${kwh(u.kwh)}</td>` +
+    `<td class="l" colspan="${(deye ? 7 : 5) + (currency ? 1 : 0)}">charged some time between these two, when is not known</td>` +
+    `<td class="l"><span class="tag unlogged" title="The charger's meter moved, but its log has no session for it">Unlogged</span></td>${chips ? "<td></td>" : ""}</tr>`;
   const all = [...rows.map((s) => ({ at: s.start, html: session(s) })), ...unlogged.map((u) => ({ at: u.start, html: gap(u) }))];
   all.sort((a, b) => b.at - a.at);
   return head + `<tbody>${all.map((r) => r.html).join("")}</tbody>`;
