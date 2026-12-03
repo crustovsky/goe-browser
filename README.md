@@ -2,6 +2,19 @@
 
 A small, self-hosted history for a go-e Charger. A Cloudflare Worker polls the go-e Cloud API every minute, keeps the samples in a D1 database and serves a few static pages: the live state with charge control, the list of charging sessions, a chart of each one and monthly totals split by tariff zone. With [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) next to it, every charge is also split into what came from the sun and what came from the grid.
 
+![Live: charging power, the running session and today's totals](docs/live.png)
+
+<details>
+<summary>More screenshots</summary>
+
+![One charging session](docs/session.png)
+
+![Sessions](docs/sessions.png)
+
+![Monthly totals](docs/totals.png)
+
+</details>
+
 ## Why, and what it needs
 
 The charger alone knows how much energy went into the car, not where it came from. go-e's answer to that is the go-e Controller, a separate meter for the house. This project exists because a Deye hybrid inverter already measures the same things (solar, house load, grid, battery), so the Controller was never bought: [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) collects the inverter's readings and this Worker reads them over a service binding.
@@ -37,6 +50,8 @@ Any other source of inverter readings would do as well: the Worker asks the bind
 3. For the solar split and everything else in the right column above: a deployed deyecloud-browser in the same Cloudflare account. Without it, remove the `services` block from your wrangler config.
 
 ## Deploy
+
+Needs Node.js 22.23 or newer (`.nvmrc` names a version that works).
 
 ```sh
 git clone https://github.com/crustovsky/goe-browser && cd goe-browser
