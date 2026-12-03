@@ -24,8 +24,18 @@ import Base from "../layouts/Base.astro";
     <button id="import" title="The charger's own session log is imported automatically. This starts it over from the beginning, which takes a few minutes.">Rebuild from charger log</button>
     <span class="muted small" id="import-msg"></span>
   </div>
-  <p class="note">A session runs from the car being plugged in to it being unplugged. Charging time counts the minutes the charger was actually delivering power. Each charge is split three ways with the inverter's readings: what the house imported from the grid at that moment counts against the car first, then what the house battery was giving, and the rest came straight from the panels (Solar). Battery energy is charged for at what the grid energy stored in it cost over the day before; what the battery took from the panels is free.</p>
-  <p class="note">Source: Live sessions were measured by this dashboard minute by minute. Log sessions were rebuilt from the charger's own session log, so the energy and the times are the charger's and the power curve is an estimate. Inferred sessions are missing from that log; the charger's meter shows the energy and the inverter's house load shows when it was drawn. Unlogged energy is meter movement that could not be placed in time, so it is in no daily total.</p>
+  <details class="help">
+    <summary>How to read this table</summary>
+    <dl>
+      <dt>Session</dt><dd>From plugging the car in to unplugging it. Charging counts only the minutes power was flowing.</dd>
+      <dt>Split</dt><dd>From the inverter's readings: grid import counts against the car first, then the house battery, and the rest is solar.</dd>
+      <dt>Battery</dt><dd>Priced at what the grid energy stored in it cost over the day before. What it took from the panels is free.</dd>
+      <dt><span class="tag live">Live</span></dt><dd>Measured by this dashboard, minute by minute.</dd>
+      <dt><span class="tag log">Log</span></dt><dd>Rebuilt from the charger's own log. Energy and times are exact, the power curve is an estimate.</dd>
+      <dt><span class="tag inferred">Inferred</span></dt><dd>Missing from the log. Energy from the charger's meter, timing from the inverter's house load.</dd>
+      <dt><span class="tag unlogged">Unlogged</span></dt><dd>Meter movement that could not be placed in time, so it is in no daily total.</dd>
+    </dl>
+  </details>
 </Base>
 
 <script>

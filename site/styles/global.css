@@ -342,3 +342,12 @@ table.data tr.unlogged td[colspan] { font-style: italic; white-space: normal; }
 .device .label { margin-right: 7px; }
 .hint { color: var(--text-2); font-size: var(--fs-sm); margin: 12px 0 0; min-height: 2.6em; }
 .session-split { margin-top: 16px; }
+
+/* Explanations that are there when wanted and out of the way otherwise. */
+.help { margin-top: 14px; font-size: var(--fs-sm); color: var(--text-2); }
+.help summary { cursor: pointer; width: fit-content; font-weight: 550; color: var(--accent); }
+.help dl { display: grid; grid-template-columns: max-content minmax(0, 68ch); gap: 7px 16px; margin: 12px 0 0; align-items: baseline; }
+.help dt { font-weight: 650; color: var(--text); }
+.help dd { margin: 0; }
+.help .tag { cursor: default; }
+@media (max-width: 560px) { .help dl { grid-template-columns: minmax(0, 1fr); gap: 2px; } .help dd { margin-bottom: 8px; } }
