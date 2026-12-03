@@ -274,14 +274,14 @@ table.data tr.unlogged td[colspan] { font-style: italic; white-space: normal; }
 .hero {
   --st: var(--st-idle);
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 28px; align-items: center;
-  border: 1px solid color-mix(in srgb, var(--st) 45%, var(--border)); border-left: 6px solid var(--st);
-  background: color-mix(in srgb, var(--st) 9%, var(--surface)); border-radius: 14px; padding: 18px 22px 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--st) 45%, var(--border));
+  background: color-mix(in srgb, var(--st) 9%, var(--surface)); border-radius: 14px; padding: 18px 22px 16px;
 }
 .hero[data-state="charge"] { --st: var(--st-charge); }
 .hero[data-state="wait"] { --st: var(--st-wait); }
 .hero[data-state="done"] { --st: var(--st-done); }
 .hero[data-state="error"] { --st: var(--st-error); }
-.hero[data-state="off"] { --st: var(--st-off); border-style: dashed; border-left-style: solid; background: repeating-linear-gradient(-45deg, var(--surface) 0 10px, var(--surface-2) 10px 20px); }
+.hero[data-state="off"] { --st: var(--st-off); border-style: dashed; background: repeating-linear-gradient(-45deg, var(--surface) 0 10px, var(--surface-2) 10px 20px); }
 .hero-state { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .state-icon { flex: none; width: 60px; height: 60px; border-radius: 18px; background: var(--st); color: var(--on-st); display: grid; place-items: center; }
 .state-icon svg { width: 32px; height: 32px; }
@@ -299,7 +299,7 @@ table.data tr.unlogged td[colspan] { font-style: italic; white-space: normal; }
 .figure .value small { font-size: 0.4em; }
 .figure .sub { color: var(--text-2); font-size: var(--fs-sm); margin-top: 3px; }
 @media (max-width: 560px) {
-  .hero { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 14px 14px; }
+  .hero { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 14px; }
   .figure { text-align: left; }
   .state-icon { width: 52px; height: 52px; border-radius: 16px; }
   .state-name { font-size: 1.8rem; }
