@@ -176,7 +176,8 @@ export async function rollupRange(env: Env, cfg: Config, from: string, to: strin
   const lead = await db.prepare("SELECT * FROM samples WHERE ts < ? ORDER BY ts DESC LIMIT 1").bind(winStart).first<Sample>();
   const { results } = await db.prepare("SELECT * FROM samples WHERE ts >= ? AND ts < ? ORDER BY ts").bind(winStart, winEnd).all<Sample>();
   const rows = lead ? [lead, ...results] : results;
-  const first = localDay(winStart, cfg.tz);
+  // One day more than the samples: what the battery holds was put in the day before.
+  const first = addDays(localDay(winStart, cfg.tz), -1);
   const deye = known && known.from <= first && known.to >= to ? known.rows : await deyeReadings(env, first, to);
 
   const sessions = sessionsFrom(rows, deye, cfg).filter((s) => s.start >= winStart);
@@ -192,11 +193,12 @@ export async function rollupRange(env: Env, cfg: Config, from: string, to: strin
     d.sessions = count?.n ?? 0;
     await db
       .prepare(
-        "INSERT INTO daily (day, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, sessions, max_kw, samples, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "INSERT INTO daily (day, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, sessions, max_kw, samples, src, battery_kwh, battery_grid_peak_kwh, battery_grid_offpeak_kwh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT(day) DO UPDATE SET kwh = excluded.kwh, solar_kwh = excluded.solar_kwh, grid_peak_kwh = excluded.grid_peak_kwh, " +
+          "battery_kwh = excluded.battery_kwh, battery_grid_peak_kwh = excluded.battery_grid_peak_kwh, battery_grid_offpeak_kwh = excluded.battery_grid_offpeak_kwh, " +
           "grid_offpeak_kwh = excluded.grid_offpeak_kwh, charge_min = excluded.charge_min, sessions = excluded.sessions, max_kw = excluded.max_kw, samples = excluded.samples, src = excluded.src",
       )
-      .bind(d.day, d.kwh, d.solar_kwh, d.grid_peak_kwh, d.grid_offpeak_kwh, d.charge_min, d.sessions, d.max_kw, d.samples, d.src)
+      .bind(d.day, d.kwh, d.solar_kwh, d.grid_peak_kwh, d.grid_offpeak_kwh, d.charge_min, d.sessions, d.max_kw, d.samples, d.src, d.battery_kwh, d.battery_grid_peak_kwh, d.battery_grid_offpeak_kwh)
       .run();
     days.push(day);
   }
@@ -207,11 +209,12 @@ export async function rollupRange(env: Env, cfg: Config, from: string, to: strin
 async function upsertSession(db: D1Database, s: Session): Promise<void> {
   await db
     .prepare(
-      "INSERT INTO sessions (start, end, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, max_kw, lmo, samples, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO sessions (start, end, kwh, solar_kwh, grid_peak_kwh, grid_offpeak_kwh, charge_min, max_kw, lmo, samples, src, battery_kwh, battery_grid_peak_kwh, battery_grid_offpeak_kwh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT(start) DO UPDATE SET end = excluded.end, kwh = excluded.kwh, solar_kwh = excluded.solar_kwh, grid_peak_kwh = excluded.grid_peak_kwh, " +
+        "battery_kwh = excluded.battery_kwh, battery_grid_peak_kwh = excluded.battery_grid_peak_kwh, battery_grid_offpeak_kwh = excluded.battery_grid_offpeak_kwh, " +
         "grid_offpeak_kwh = excluded.grid_offpeak_kwh, charge_min = excluded.charge_min, max_kw = excluded.max_kw, lmo = excluded.lmo, samples = excluded.samples, src = excluded.src",
     )
-    .bind(s.start, s.end, s.kwh, s.solar_kwh, s.grid_peak_kwh, s.grid_offpeak_kwh, s.charge_min, s.max_kw, s.lmo, s.samples, s.src)
+    .bind(s.start, s.end, s.kwh, s.solar_kwh, s.grid_peak_kwh, s.grid_offpeak_kwh, s.charge_min, s.max_kw, s.lmo, s.samples, s.src, s.battery_kwh, s.battery_grid_peak_kwh, s.battery_grid_offpeak_kwh)
     .run();
 }
 

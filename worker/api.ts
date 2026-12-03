@@ -19,6 +19,7 @@ interface Monthly {
   sessions: number;
   kwh: number;
   solar_kwh: number;
+  battery_kwh: number;
   grid_peak_kwh: number;
   grid_offpeak_kwh: number;
   charge_min: number;
@@ -82,6 +83,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       lastRun: parse("last_run"),
       cloudError: parse("cloud_error"),
       import: parse("import_state"),
+      resplit: parse("resplit"),
       backoffUntil: Number(meta.backoff_until) || null,
       apiCalls: calls,
       rateLimitHeaders: parse("ratelimit_headers"),
@@ -150,7 +152,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     const month = (ts: number) => {
       const key = localDay(ts, cfg.tz).slice(0, 7);
       let m = months.get(key);
-      if (!m) months.set(key, (m = { month: key, sessions: 0, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, max_kw: 0, unlogged_kwh: 0, src: 0, cost: null }));
+      if (!m) months.set(key, (m = { month: key, sessions: 0, kwh: 0, solar_kwh: 0, battery_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, max_kw: 0, unlogged_kwh: 0, src: 0, cost: null }));
       return m;
     };
     for (const s of sessions) {
@@ -158,6 +160,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       m.sessions++;
       m.kwh += s.kwh;
       m.solar_kwh += s.solar_kwh;
+      m.battery_kwh += s.battery_kwh;
       m.grid_peak_kwh += s.grid_peak_kwh;
       m.grid_offpeak_kwh += s.grid_offpeak_kwh;
       m.charge_min += s.charge_min;
@@ -237,7 +240,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
 }
 
 function emptyDaily(day: string): Daily {
-  return { day, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, sessions: 0, max_kw: 0, samples: 0, src: 0 };
+  return { day, kwh: 0, solar_kwh: 0, battery_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, battery_grid_peak_kwh: 0, battery_grid_offpeak_kwh: 0, charge_min: 0, sessions: 0, max_kw: 0, samples: 0, src: 0 };
 }
 
 // Currency and the prices in force on the given day, or null without TARIFF.

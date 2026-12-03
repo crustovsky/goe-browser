@@ -9,6 +9,7 @@ import Base from "../layouts/Base.astro";
   <div class="card">
     <div class="legend">
       <span style="--c: var(--pv)" data-deye>Solar</span>
+      <span style="--c: var(--battery)" data-deye>Battery</span>
       <span style="--c: var(--grid-2)">Grid off-peak</span>
       <span style="--c: var(--grid)">Grid peak</span>
     </div>
@@ -23,7 +24,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, addDays, duration, kwh, money, solarPct, tile, type AppConfig, type Monthly } from "../lib/api";
+  import { api, addDays, batteryTile, duration, kwh, money, solarPct, tile, type AppConfig, type Monthly } from "../lib/api";
   import { barChart } from "../lib/bars";
 
   const cfg = await api<AppConfig>("/api/config");
@@ -47,14 +48,14 @@ import Base from "../layouts/Base.astro";
     unit: "kWh",
     stacked: true,
     series: [
-      ...(cfg.deye ? [{ name: "Solar", color: "var(--pv)", values: months.map((m) => m.solar_kwh) }] : []),
+      ...(cfg.deye ? [{ name: "Solar", color: "var(--pv)", values: months.map((m) => m.solar_kwh) }, { name: "Battery", color: "var(--battery)", values: months.map((m) => m.battery_kwh ?? 0) }] : []),
       { name: "Off-peak", color: "var(--grid-2)", values: months.map((m) => m.grid_offpeak_kwh) },
       { name: "Peak", color: "var(--grid)", values: months.map((m) => m.grid_peak_kwh) },
     ],
   });
 
   const sum = (f: (m: Monthly) => number) => months.reduce((s, m) => s + f(m), 0);
-  const total = { kwh: sum((m) => m.kwh), solar_kwh: sum((m) => m.solar_kwh), grid_peak_kwh: sum((m) => m.grid_peak_kwh), grid_offpeak_kwh: sum((m) => m.grid_offpeak_kwh), charge_min: sum((m) => m.charge_min), max_kw: 0, samples: 0 };
+  const total = { kwh: sum((m) => m.kwh), solar_kwh: sum((m) => m.solar_kwh), battery_kwh: sum((m) => m.battery_kwh ?? 0), grid_peak_kwh: sum((m) => m.grid_peak_kwh), grid_offpeak_kwh: sum((m) => m.grid_offpeak_kwh), charge_min: sum((m) => m.charge_min), max_kw: 0, samples: 0 };
   const sessions = sum((m) => m.sessions);
   const unlogged = sum((m) => m.unlogged_kwh);
   const grid = total.grid_peak_kwh + total.grid_offpeak_kwh;
@@ -66,7 +67,7 @@ import Base from "../layouts/Base.astro";
   const pricedKwh = priced.reduce((s, m) => s + m.kwh, 0);
   document.getElementById("tiles")!.innerHTML = [
     tile("Charged", kwh(total.kwh), "kWh", `${months.length} month${months.length === 1 ? "" : "s"} · ${kwh(total.kwh / (sessions || 1))} kWh per session`),
-    ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total))] : []),
+    ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total)), batteryTile(total)] : []),
     tile("Grid peak", kwh(total.grid_peak_kwh), "kWh", `${grid > 0 ? Math.round((100 * total.grid_peak_kwh) / grid) : 0}% of grid energy`),
     tile("Grid off-peak", kwh(total.grid_offpeak_kwh)),
     tile("Sessions", String(sessions), "", duration(total.charge_min)),
@@ -77,7 +78,7 @@ import Base from "../layouts/Base.astro";
   const cols: [string, (m: Monthly) => string][] = [
     ["Sessions", (m) => String(m.sessions)],
     ["kWh", (m) => kwh(m.kwh)],
-    ...(cfg.deye ? [["Solar", (m: Monthly) => solarPct(m)] as [string, (m: Monthly) => string]] : []),
+    ...(cfg.deye ? ([["Solar", (m: Monthly) => solarPct(m)], ["Battery", (m: Monthly) => kwh(m.battery_kwh ?? 0)]] as [string, (m: Monthly) => string][]) : []),
     ["Peak", (m) => kwh(m.grid_peak_kwh)],
     ["Off-peak", (m) => kwh(m.grid_offpeak_kwh)],
     ...(currency ? [["Cost", (m: Monthly) => money(m.cost?.total, currency)] as [string, (m: Monthly) => string]] : []),
@@ -85,7 +86,7 @@ import Base from "../layouts/Base.astro";
     ["Max kW", (m) => (m.max_kw ? m.max_kw.toFixed(1) : "–")],
     ...(unlogged > 0 ? [["Unlogged", (m: Monthly) => (m.unlogged_kwh ? kwh(m.unlogged_kwh) : "–")] as [string, (m: Monthly) => string]] : []),
   ];
-  const totals = [String(sessions), kwh(total.kwh), ...(cfg.deye ? [solarPct(total)] : []), kwh(total.grid_peak_kwh), kwh(total.grid_offpeak_kwh), ...(currency ? [priced.length ? money(cost, currency) : "–"] : []), duration(total.charge_min), "", ...(unlogged > 0 ? [kwh(unlogged)] : [])];
+  const totals = [String(sessions), kwh(total.kwh), ...(cfg.deye ? [solarPct(total), kwh(total.battery_kwh)] : []), kwh(total.grid_peak_kwh), kwh(total.grid_offpeak_kwh), ...(currency ? [priced.length ? money(cost, currency) : "–"] : []), duration(total.charge_min), "", ...(unlogged > 0 ? [kwh(unlogged)] : [])];
   document.getElementById("table")!.innerHTML = !months.length
     ? `<tbody><tr><td class="muted">No charging recorded yet.</td></tr></tbody>`
     : `<thead><tr><th>Month</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +

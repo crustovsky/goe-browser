@@ -3,6 +3,7 @@ import { handleApi } from "./api";
 import { loadConfig } from "./config";
 import { importTick, noteSessionEnd } from "./import";
 import { runPoll } from "./ingest";
+import { resplitTick } from "./resplit";
 import { ensureSchema } from "./schema";
 import { serveSite } from "./site";
 
@@ -42,6 +43,12 @@ export default {
       if (state) console.log(JSON.stringify({ message: "import", ...state }));
     } catch (e) {
       console.error(JSON.stringify({ message: "import failed", error: e instanceof Error ? e.message : String(e) }));
+    }
+    try {
+      const step = await resplitTick(env, cfg);
+      if (step) console.log(JSON.stringify({ message: "resplit", ...step }));
+    } catch (e) {
+      console.error(JSON.stringify({ message: "resplit failed", error: e instanceof Error ? e.message : String(e) }));
     }
   },
 } satisfies ExportedHandler<Env>;

@@ -45,7 +45,9 @@
     "OFFPEAK_DATES": "",
     // Prices as JSON text, see the README. Empty: no cost is shown anywhere.
     "TARIFF": "",
-    "MAX_KW": "11"
+    "MAX_KW": "11",
+    // kWh out of the house battery per kWh put in, for the cost of charging the car from it.
+    "BATTERY_EFFICIENCY": "0.9"
   },
   // Secret, set with `wrangler secret put`: GOE_TOKEN (the Cloud API key from the go-e app).
   "observability": {

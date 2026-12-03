@@ -17,12 +17,12 @@ import Base from "../layouts/Base.astro";
   <div class="card table-wrap">
     <table class="data" id="table"></table>
   </div>
-  <p class="muted small">A session runs from the car being plugged in to it being unplugged. Charging time counts the minutes the charger was actually delivering power. The solar share is the part of the charge not matched by grid import at the inverter.</p>
+  <p class="muted small">A session runs from the car being plugged in to it being unplugged. Charging time counts the minutes the charger was actually delivering power. Each charge is split three ways with the inverter's readings: what the house imported from the grid at that moment counts against the car first, then what the house battery was giving, and the rest came straight from the panels (Solar). Battery energy is charged for at what the grid energy stored in it cost over the day before; what the battery took from the panels is free.</p>
   <p class="muted small">Source: Live sessions were measured by this dashboard minute by minute. Log sessions were rebuilt from the charger's own session log, so the energy and the times are the charger's and the power curve is an estimate. Inferred sessions are missing from that log; the charger's meter shows the energy and the inverter's house load shows when it was drawn. Unlogged energy is meter movement that could not be placed in time, so it is in no daily total.</p>
 </Base>
 
 <script>
-  import { api, addDays, duration, kwh, money, qs, sessionTable, setQs, solarPct, tile, timeAgo, todayIn, fmtDateTime, type AppConfig, type ImportState, type Session, type Unlogged } from "../lib/api";
+  import { api, addDays, batteryTile, duration, kwh, money, qs, sessionTable, setQs, solarPct, tile, timeAgo, todayIn, fmtDateTime, type AppConfig, type ImportState, type Session, type Unlogged } from "../lib/api";
 
   const cfg = await api<AppConfig>("/api/config");
   const fromEl = document.getElementById("from") as HTMLInputElement;
@@ -36,7 +36,7 @@ import Base from "../layouts/Base.astro";
     const { rows, unlogged } = await api<{ rows: Session[]; unlogged: Unlogged[] }>(`/api/sessions?from=${from}&to=${to}`);
     const lost = unlogged.reduce((a, u) => a + u.kwh, 0);
     const sum = (f: (s: Session) => number) => rows.reduce((a, s) => a + f(s), 0);
-    const total = { kwh: sum((s) => s.kwh), solar_kwh: sum((s) => s.solar_kwh), grid_peak_kwh: sum((s) => s.grid_peak_kwh), grid_offpeak_kwh: sum((s) => s.grid_offpeak_kwh), charge_min: sum((s) => s.charge_min), max_kw: 0, samples: 0 };
+    const total = { kwh: sum((s) => s.kwh), solar_kwh: sum((s) => s.solar_kwh), battery_kwh: sum((s) => s.battery_kwh ?? 0), grid_peak_kwh: sum((s) => s.grid_peak_kwh), grid_offpeak_kwh: sum((s) => s.grid_offpeak_kwh), charge_min: sum((s) => s.charge_min), max_kw: 0, samples: 0 };
     const n = rows.length || 1;
     const currency = cfg.tariff?.currency;
     const priced = rows.filter((s) => s.cost);
@@ -45,7 +45,7 @@ import Base from "../layouts/Base.astro";
     document.getElementById("tiles")!.innerHTML = [
       tile("Sessions", String(rows.length), ""),
       tile("Charged", kwh(total.kwh), "kWh", `${kwh(total.kwh / n)} kWh per session`),
-      ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total))] : []),
+      ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total)), batteryTile(total)] : []),
       tile("From grid", kwh(total.grid_peak_kwh + total.grid_offpeak_kwh), "kWh", `peak ${kwh(total.grid_peak_kwh)} · off-peak ${kwh(total.grid_offpeak_kwh)}`),
       tile("Charging time", duration(total.charge_min), "", `${duration(Math.round(total.charge_min / n))} per session`),
       ...(currency && priced.length ? [tile("Cost", money(cost, currency), "", pricedKwh > 0 ? `${money(cost / pricedKwh, currency)} per charged kWh` : "")] : []),
