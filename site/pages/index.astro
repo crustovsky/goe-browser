@@ -2,39 +2,66 @@
 import Base from "../layouts/Base.astro";
 ---
 <Base title="Live" current="live">
-  <h1>Live <span class="muted small" id="updated"></span></h1>
-  <div class="toolbar">
+  <div class="page-head">
+    <h1>Live</h1>
+    <span class="muted small" id="updated"></span>
+    <span class="muted small spacer" id="poll-info">Polled every minute on its own.</span>
     <button id="poll">Poll now</button>
-    <span class="muted small" id="poll-info">The cloud is polled every minute on its own.</span>
   </div>
-  <div class="live">
-    <div class="card" id="state"><p class="muted">Loading…</p></div>
-    <div class="card">
-      <div class="label muted small">Charge control</div>
-      <div class="control">
-        <button id="start" class="primary">Start</button>
-        <button id="stop">Stop</button>
-        <button id="auto" title="Let the charger's own logic decide">Auto</button>
-        <label>Current <select id="amp"></select></label>
-        <label>Mode <select id="mode"><option value="3">Default</option><option value="4">Eco</option><option value="5">Next trip</option></select></label>
-      </div>
-      <p class="muted small" id="set-info">Changes go to the charger through the go-e cloud and show up at the next poll.</p>
-      <h2 style="margin-top: 12px">Today</h2>
-      <div class="tiles" id="today" style="margin: 0"></div>
+  <div class="live-grid">
+    <div class="full" id="hero"><div class="card"><p class="muted" style="margin: 0">Loading…</p></div></div>
+    <div class="col">
+      <div class="card" id="session" hidden></div>
+      <div class="card" id="electrical" hidden></div>
     </div>
+    <div class="col side">
+      <div class="card">
+        <div class="card-head"><h2>Charge control</h2></div>
+        <div class="seg wide" role="group" aria-label="Charging">
+          <button id="start" data-frc="2" title="Charge now, whatever the mode says">Start</button>
+          <button id="stop" data-frc="1" title="Do not charge">Stop</button>
+          <button id="auto" data-frc="0" title="Let the charger's own logic decide">Auto</button>
+        </div>
+        <div class="fields">
+          <label class="field"><span>Current</span><select id="amp"></select></label>
+          <label class="field"><span>Mode</span><select id="mode"><option value="3">Default</option><option value="4">Eco</option><option value="5">Next trip</option></select></label>
+        </div>
+        <p class="hint" id="set-info">Changes go to the charger through the go-e cloud and show up at the next poll.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Today</h2><span class="when" id="today-when"></span></div>
+        <div id="today"></div>
+      </div>
+    </div>
+    <div class="full device" id="device"></div>
   </div>
 </Base>
 
 <script>
-  import { api, CAR_LABEL, duration, ERROR_LABEL, fmtTime, kw, kwh, MODE_LABEL, batteryTile, money, solarPct, solarWorth, tile, timeAgo, type AppConfig, type Daily, type Latest, type Session } from "../lib/api";
+  import { api, CAR_LABEL, duration, durationHtml, ERROR_LABEL, fmtTime, kw, kwh, MODE_LABEL, money, nw, solarPct, splitBar, splitLegend, stat, timeAgo, val, type AppConfig, type Daily, type Latest, type Session } from "../lib/api";
 
   interface LatestResponse { now: number; latest: Latest | null; session: Session | null; lastSession: Session | null; today: Daily | null }
 
+  // The states a visitor has to tell apart at a glance, each with its own icon.
+  type StateKey = "idle" | "wait" | "charge" | "done" | "error" | "off";
+  const ICON: Record<StateKey, string> = {
+    idle: `<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/>`,
+    wait: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>`,
+    charge: `<path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="currentColor"/>`,
+    done: `<path d="M4.5 12.5l5 5L19.5 7"/>`,
+    error: `<path d="M12 3.5L22 20H2zM12 10v4.5M12 17.2v.3"/>`,
+    off: `<path d="M7 18a4 4 0 0 1-.8-7.9 6 6 0 0 1 11.5-.6A4.3 4.3 0 0 1 19 17.5M3 3l18 18"/>`,
+  };
+  const icon = (k: StateKey) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
+
   const cfg = await api<AppConfig>("/api/config");
-  const stateEl = document.getElementById("state")!;
-  const updated = document.getElementById("updated")!;
-  const ampEl = document.getElementById("amp") as HTMLSelectElement;
-  const modeEl = document.getElementById("mode") as HTMLSelectElement;
+  const $ = (id: string) => document.getElementById(id)!;
+  const heroEl = $("hero");
+  const updated = $("updated");
+  const ampEl = $("amp") as HTMLSelectElement;
+  const modeEl = $("mode") as HTMLSelectElement;
+  const forceButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-frc]")];
+  const currency = cfg.tariff?.currency;
   let maxAmp = 16;
 
   function fillAmps(max: number) {
@@ -46,63 +73,152 @@ import Base from "../layouts/Base.astro";
     if (cur) ampEl.value = cur;
   }
 
+  // Power against the limit: a scale in kW, the limit at the right end and a
+  // mark where the allowed current would put the power.
+  function gauge(kwNow: number, allowedKw: number | null, allowedText: string): string {
+    const max = cfg.maxKw;
+    const pct = (v: number) => Math.max(0, Math.min(100, (100 * v) / max));
+    const step = [0.5, 1, 2, 5, 10, 20, 50].find((s) => max / s <= 6) ?? 100;
+    let ticks = "";
+    for (let v = 0; v < max - step * 0.6; v += step) ticks += `<span style="left:${pct(v)}%">${v}</span>`;
+    ticks += `<span class="limit" style="left:100%">${max} kW<em> limit</em></span>`;
+    const charging = kwNow >= 0.05;
+    return `<div class="gauge"${charging ? "" : " data-empty"}>
+      <div class="gauge-head"><span>${charging ? `<b>${Math.round(pct(kwNow))}%</b> of the limit` : `<b>0 kW</b> · no power flowing`}</span><span>${allowedText}</span></div>
+      <div class="gauge-track" role="img" aria-label="${kw(kwNow, 1)} of ${max} kW"><i class="gauge-fill" style="width:${pct(kwNow)}%"></i>${allowedKw == null ? "" : `<i class="gauge-mark" style="left:${pct(allowedKw)}%" title="${allowedText}"></i>`}</div>
+      <div class="gauge-scale" aria-hidden="true">${ticks}</div>
+    </div>`;
+  }
+
   function render(r: LatestResponse) {
     const l = r.latest;
     if (!l) {
-      stateEl.innerHTML = `<p class="muted">No status from the charger yet. Check GOE_SERIAL, the GOE_TOKEN secret and that the Cloud API is on in the go-e app.</p>`;
+      heroEl.innerHTML = `<div class="hero" data-state="off"><div class="hero-state"><span class="state-icon">${icon("off")}</span><div><div class="state-name">No status yet</div>` +
+        `<div class="state-note">Check GOE_SERIAL, the GOE_TOKEN secret and that the Cloud API is on in the go-e app.</div></div></div></div>`;
       updated.textContent = "";
       return;
     }
     const s = l.status;
     const x = l.sample;
     const age = r.now - l.ts;
+    const offline = age > 5 * 60;
     updated.textContent = `reported ${timeAgo(l.ts, r.now)}`;
-    updated.className = age > 5 * 60 ? "status-warn small" : "muted small";
+    updated.className = offline ? "status-warn small" : "muted small";
 
     const car = x.car ?? 0;
-    const pillClass = car === 1 ? "idle" : car === 5 || (x.err ?? 0) > 0 ? "error" : "";
-    const forced = s.frc === 1 ? "charging off" : s.frc === 2 ? "charging forced on" : "";
-    const mode = x.lmo == null ? "" : MODE_LABEL[x.lmo] ?? `mode ${x.lmo}`;
-    const nrg = s.nrg ?? [];
-    const toKw = cfg.powerUnit === "kW" ? 1 : 1 / 1000;
-    const phases = [7, 8, 9].map((i) => nrg[i]).map((v) => (v == null ? "–" : (Number(v) * toKw).toFixed(1)));
-    const volts = [0, 1, 2].map((i) => nrg[i]).map((v) => (v == null ? "–" : Math.round(Number(v))));
+    const err = x.err ?? 0;
+    const key: StateKey = offline ? "off" : err > 0 || car === 5 ? "error" : car === 2 ? "charge" : car === 3 ? "wait" : car === 4 ? "done" : "idle";
     const sess = r.session;
     const last = r.lastSession;
+    const shown = sess ?? last;
+    const tz = cfg.timezone;
+    const phasesNow = x.phases ? `${x.phases} phase${x.phases > 1 ? "s" : ""}` : "";
+    const name: Record<StateKey, string> = { idle: CAR_LABEL[car] ?? "Unknown", wait: CAR_LABEL[3], charge: CAR_LABEL[2], done: CAR_LABEL[4], error: "Error", off: "Charger offline" };
+    const note: Record<StateKey, string> = {
+      idle: car === 1 ? "Nothing is plugged in" : "The charger did not say what the car is doing",
+      wait: s.frc === 1 ? "Car connected, charging is switched off" : "Car connected, not drawing power",
+      charge: [sess ? `since ${fmtTime(sess.start, tz)}` : "", phasesNow].filter(Boolean).join(" · "),
+      done: "Car connected, the charge has finished",
+      error: err > 0 ? `The charger reports: ${ERROR_LABEL[err] ?? `error ${err}`}` : "The charger reports an error",
+      off: `Last report ${timeAgo(l.ts, r.now)}. Everything below is from then.`,
+    };
+
+    // The headline number: power while charging, otherwise the session.
+    const sessionSub = (t: Session, ago: boolean) => t.kwh < 0.05 && !t.charge_min ? `plugged in since ${fmtTime(t.start, tz)}` : [duration(t.charge_min), cfg.deye ? `${solarPct(t)} solar` : "", t.cost && currency ? money(t.cost.total, currency) : "", ago ? timeAgo(t.end ?? t.start, r.now) : ""].filter(Boolean).map(nw).join(" · ");
+    const figure =
+      key === "charge"
+        ? `<div class="figure"><div class="label">Charging power</div><div class="value power">${val(kw(x.kw, 1), "kW")}</div>${sess ? `<div class="sub">${nw(`${kwh(sess.kwh)} kWh so far`)} · ${nw(duration(sess.charge_min))}</div>` : ""}</div>`
+        : shown
+          ? `<div class="figure"><div class="label">${sess ? "This session" : "Last session"}</div><div class="value">${val(kwh(shown.kwh), "kWh")}</div><div class="sub">${sessionSub(shown, !sess)}</div></div>`
+          : "";
+
+    // Where the allowed current would put the power, from the live voltages.
+    const nrg = s.nrg ?? [];
+    const toKw = cfg.powerUnit === "kW" ? 1 : 1 / 1000;
+    const volts = [0, 1, 2].map((i) => (nrg[i] == null ? null : Number(nrg[i])));
+    const live = volts.filter((v): v is number => v != null && v > 100);
+    const meanV = live.length ? live.reduce((a, v) => a + v, 0) / live.length : 230;
+    const amps = x.acu || x.amp || null;
+    const nPhases = x.phases || (s.fsp ? 1 : 3);
+    const allowedKw = amps ? (amps * meanV * nPhases) / 1000 : null;
+    const allowedText = amps ? `${x.acu ? "allowed" : "requested"} ${amps} A on ${nPhases} phase${nPhases > 1 ? "s" : ""}, about ${allowedKw!.toFixed(1)} kW` : "";
+
+    heroEl.innerHTML = `<div class="hero" data-state="${key}">
+      <div class="hero-state"><span class="state-icon">${icon(key)}</span><div><div class="state-name">${name[key]}</div><div class="state-note">${note[key]}</div></div></div>
+      ${figure}
+      ${gauge(key === "off" ? 0 : (x.kw ?? 0), allowedKw, allowedText)}
+    </div>`;
+
+    // The running session, or the last one: numbers first, then where it came from.
+    const sessionEl = $("session");
+    sessionEl.hidden = !shown;
+    if (shown) {
+      const when = sess ? `since ${fmtTime(sess.start, tz)}` : timeAgo(shown.end ?? shown.start, r.now);
+      sessionEl.innerHTML = `<div class="card-head"><h2>${sess ? "This session" : "Last session"}</h2><span class="when">${when}</span><a href="/session?start=${shown.start}">Chart →</a></div>
+        ${shown.kwh >= 0.05
+          ? `<div class="stats">
+              ${stat("Energy", val(kwh(shown.kwh), "kWh"))}
+              ${stat("Charging", durationHtml(shown.charge_min))}
+              ${stat("Peak power", val(kw(shown.max_kw, 1), "kW"))}
+              ${shown.cost && currency ? stat("Cost", money(shown.cost.total, currency)) : ""}
+            </div>
+            <div class="session-split">${splitBar(shown, cfg.deye, "lg")}${splitLegend(shown, cfg.deye)}</div>`
+          : `<p class="empty">Nothing charged in this session yet.</p>`}`;
+    }
+
+    // Current and the three phases.
+    const phaseKw = [7, 8, 9].map((i) => (nrg[i] == null ? null : Number(nrg[i]) * toKw));
+    const perPhase = cfg.maxKw / 3;
+    const amp = (v: number | null | undefined) => (v ? val(String(v), "A") : "–");
+    const electricalEl = $("electrical");
+    electricalEl.hidden = false;
+    electricalEl.innerHTML = `<div class="card-head"><h2>Electrical</h2><span class="when">${[phasesNow ? `${phasesNow} live` : "", s.fsp ? "single phase forced" : ""].filter(Boolean).join(" · ")}</span></div>
+      <div class="stats">
+        ${stat("Allowed", amp(x.acu))}
+        ${stat("Requested", amp(x.amp))}
+        ${s.ama ? stat("Charger max", amp(s.ama)) : ""}
+        ${s.cbl ? stat("Cable", amp(s.cbl)) : ""}
+      </div>
+      <div class="phases">${[0, 1, 2]
+        .map((i) => {
+          const p = phaseKw[i];
+          const v = volts[i];
+          return `<div class="phase${p != null && p >= 0.05 ? "" : " idle"}"><div class="top"><span class="label">L${i + 1}</span><span class="value">${val(p == null ? "–" : p.toFixed(1), "kW")}</span></div>` +
+            `<div class="pbar"><i style="width:${Math.max(0, Math.min(100, (100 * (p ?? 0)) / perPhase))}%"></i></div><div class="volts">${v == null ? "–" : Math.round(v)} V</div></div>`;
+        })
+        .join("")}</div>`;
+
+    // Device facts, quiet.
+    const mode = x.lmo == null ? "" : MODE_LABEL[x.lmo] ?? `mode ${x.lmo}`;
+    const forced = s.frc === 1 ? "charging off" : s.frc === 2 ? "charging forced on" : "";
     const temps = (s.tma ?? []).filter((t) => t != null).map((t) => `${Math.round(Number(t))} °C`).join(" · ");
-    const facts: [string, string][] = [];
-    const currency = cfg.tariff?.currency;
-    const cost = (c: Session["cost"]) => (c && currency ? ` · ${money(c.total, currency)}` : "");
-    if (sess) facts.push(["Session", `${kwh(sess.kwh)} kWh · ${duration(sess.charge_min)} charging${cfg.deye ? ` · ${solarPct(sess)} solar` : ""}${cost(sess.cost)} · since ${fmtTime(sess.start, cfg.timezone)}`]);
-    else if (last) facts.push(["Last session", `${kwh(last.kwh)} kWh · ${duration(last.charge_min)}${cfg.deye ? ` · ${solarPct(last)} solar` : ""}${cost(last.cost)} · ${timeAgo(last.end ?? last.start, r.now)}`]);
-    facts.push(["Current", `${x.acu ?? "–"} A allowed · ${x.amp ?? "–"} A requested${s.ama ? ` · ${s.ama} A max` : ""}${s.cbl ? ` · cable ${s.cbl} A` : ""}`]);
-    facts.push(["Phases", `L1 ${phases[0]} · L2 ${phases[1]} · L3 ${phases[2]} kW · ${volts.join(" / ")} V${s.fsp ? " · single phase" : ""}`]);
-    facts.push(["Meter", `${x.eto_kwh == null ? "–" : x.eto_kwh.toFixed(0)} kWh total`]);
-    facts.push(["Mode", [mode, forced].filter(Boolean).join(" · ") || "–"]);
-    if (temps) facts.push(["Temperature", temps]);
-    if ((x.err ?? 0) > 0) facts.push(["Error", ERROR_LABEL[x.err!] ?? String(x.err)]);
+    const device: [string, string][] = [
+      ["Meter", `${x.eto_kwh == null ? "–" : x.eto_kwh.toFixed(0)} kWh total`],
+      ["Mode", [mode, forced].filter(Boolean).join(" · ") || "–"],
+      ...(temps ? ([["Temperature", temps]] as [string, string][]) : []),
+      ...(s.fna || s.fwv ? ([["Charger", [s.fna, s.fwv ? `firmware ${s.fwv}` : ""].filter(Boolean).join(" · ")]] as [string, string][]) : []),
+    ];
+    $("device").innerHTML = device.map(([a, b]) => `<div><span class="label">${a}</span>${b}</div>`).join("");
 
-    stateEl.innerHTML = `
-      <div class="state"><span class="pill ${pillClass}">${CAR_LABEL[car] ?? "Unknown"}</span><span class="muted small">${s.fna ?? ""}${s.fwv ? ` · firmware ${s.fwv}` : ""}</span></div>
-      <div class="power">${kw(x.kw, 1)}<small>kW</small></div>
-      <div class="bar"><i style="width:${Math.min(100, Math.round((100 * (x.kw ?? 0)) / cfg.maxKw))}%"></i></div>
-      <div class="muted small">of ${cfg.maxKw} kW${x.phases ? ` · ${x.phases} phase${x.phases > 1 ? "s" : ""}` : ""}</div>
-      <dl class="facts">${facts.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>`;
-
+    // Controls show what the charger is set to.
+    for (const b of forceButtons) b.setAttribute("aria-pressed", String(Number(b.dataset.frc) === (s.frc ?? 0)));
     fillAmps(Math.max(6, Math.min(32, s.ama ?? 16)));
     if (document.activeElement !== ampEl && x.amp) ampEl.value = String(x.amp);
     if (document.activeElement !== modeEl && x.lmo) modeEl.value = String(x.lmo);
 
+    // Today: a day without charging is one line, not a row of zeros.
     const t = r.today;
-    document.getElementById("today")!.innerHTML = t
-      ? [
-          tile("Charged", kwh(t.kwh)),
-          ...(cfg.deye ? [tile("From solar", kwh(t.solar_kwh), "kWh", solarPct(t)), batteryTile(t, currency)] : []),
-          tile("From grid", kwh(t.grid_peak_kwh + t.grid_offpeak_kwh), "kWh", `peak ${kwh(t.grid_peak_kwh)} · off-peak ${kwh(t.grid_offpeak_kwh)}`),
-          tile("Charging time", duration(t.charge_min), "", `${t.sessions} session${t.sessions === 1 ? "" : "s"}`),
-          ...(t.cost && currency ? [tile("Cost", money(t.cost.total, currency), "", solarWorth(t.cost, currency))] : []),
-        ].join("")
-      : `<p class="muted">Nothing charged today.</p>`;
+    const charged = t != null && (t.kwh >= 0.05 || t.charge_min > 0);
+    $("today-when").textContent = charged ? `${t!.sessions} session${t!.sessions === 1 ? "" : "s"}` : "";
+    $("today").innerHTML = charged
+      ? `<div class="stats">
+          ${stat("Charged", val(kwh(t!.kwh), "kWh"))}
+          ${stat("Charging", durationHtml(t!.charge_min))}
+          ${t!.cost && currency ? stat("Cost", money(t!.cost.total, currency)) : ""}
+        </div>
+        <div class="session-split">${splitBar(t!, cfg.deye, "lg")}${splitLegend(t!, cfg.deye)}</div>
+        ${t!.cost?.solar_value && currency ? `<p class="hint" style="min-height: 0">The solar part would have earned ${money(t!.cost.solar_value, currency)} exported.</p>` : ""}`
+      : `<p class="empty">Nothing charged today.</p>`;
   }
 
   async function load() {
@@ -117,8 +233,8 @@ import Base from "../layouts/Base.astro";
   setInterval(load, 30_000);
 
   // Poll now asks the Worker to read the cloud right away, at most every 10 s.
-  const pollBtn = document.getElementById("poll") as HTMLButtonElement;
-  const pollInfo = document.getElementById("poll-info")!;
+  const pollBtn = $("poll") as HTMLButtonElement;
+  const pollInfo = $("poll-info");
   async function poll() {
     pollBtn.disabled = true;
     pollInfo.textContent = "Polling…";
@@ -136,7 +252,7 @@ import Base from "../layouts/Base.astro";
   pollBtn.addEventListener("click", poll);
 
   // Writes one or more keys, then polls so the page shows what the charger made of it.
-  const setInfo = document.getElementById("set-info")!;
+  const setInfo = $("set-info");
   async function set(body: Record<string, number>) {
     setInfo.textContent = "Sending…";
     try {
@@ -149,9 +265,7 @@ import Base from "../layouts/Base.astro";
       setInfo.textContent = `Failed: ${e instanceof Error ? e.message : e}`;
     }
   }
-  document.getElementById("start")!.addEventListener("click", () => set({ frc: 2 }));
-  document.getElementById("stop")!.addEventListener("click", () => set({ frc: 1 }));
-  document.getElementById("auto")!.addEventListener("click", () => set({ frc: 0 }));
+  for (const b of forceButtons) b.addEventListener("click", () => set({ frc: Number(b.dataset.frc) }));
   ampEl.addEventListener("change", () => set({ amp: Number(ampEl.value) }));
   modeEl.addEventListener("change", () => set({ lmo: Number(modeEl.value) }));
 </script>

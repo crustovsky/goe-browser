@@ -2,7 +2,9 @@
 import Base from "../layouts/Base.astro";
 ---
 <Base title="Totals" current="totals">
-  <h1>Monthly totals</h1>
+  <div class="page-head">
+    <h1>Monthly totals</h1>
+  </div>
   <div class="tiles" id="tiles"></div>
 
   <h2>Energy per month</h2>
@@ -20,15 +22,23 @@ import Base from "../layouts/Base.astro";
   <div class="card table-wrap">
     <table class="data" id="table"></table>
   </div>
-  <p class="muted small">Every session counts in the month it started. Unlogged energy is on the charger's meter but in no session, so it is listed apart and is in none of the other columns.</p>
+  <details class="help">
+    <summary>How to read this table</summary>
+    <dl>
+      <dt>Month</dt><dd>Every session counts in the month it started. The name opens that month's sessions.</dd>
+      <dt>Split</dt><dd data-deye>Solar, battery, grid off-peak and grid peak as shares of the month's energy.</dd><dd data-flat>Grid off-peak and grid peak as shares of the month's energy.</dd>
+      <dt data-cost>Cost</dt><dd data-cost data-deye>Grid energy at the zone prices, plus what the grid energy stored in the battery had cost. Solar counts as free.</dd><dd data-cost data-flat>Grid energy at the zone prices.</dd>
+      <dt><span class="tag unlogged">Unlogged</span></dt><dd>On the charger's meter but in no session, so it is listed apart and is in none of the other columns.</dd>
+    </dl>
+  </details>
 </Base>
 
 <script>
-  import { api, addDays, batteryTile, duration, kwh, money, solarPct, tile, type AppConfig, type Monthly } from "../lib/api";
+  import { api, addDays, batteryTile, duration, kwh, money, num, nw, solarPct, splitBar, sw, tile, type AppConfig, type Monthly } from "../lib/api";
   import { barChart } from "../lib/bars";
 
   const cfg = await api<AppConfig>("/api/config");
-  if (!cfg.deye) for (const el of document.querySelectorAll("[data-deye]")) el.remove();
+  for (const el of document.querySelectorAll(cfg.deye ? "[data-flat]" : "[data-deye]")) el.remove();
 
   // "2026-09" -> "Sep 26"
   const short = (m: string) => new Intl.DateTimeFormat("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
@@ -59,28 +69,30 @@ import Base from "../layouts/Base.astro";
   const sessions = sum((m) => m.sessions);
   const unlogged = sum((m) => m.unlogged_kwh);
   const grid = total.grid_peak_kwh + total.grid_offpeak_kwh;
+  const pct = (v: number) => `${grid > 0 ? Math.round((100 * v) / grid) : 0}% of grid energy`;
   // Cost appears only with TARIFF set. The average is over all energy charged in
   // the priced months, solar included: the number to compare with petrol.
   const currency = cfg.tariff?.currency;
+  if (!currency) for (const el of document.querySelectorAll("[data-cost]")) el.remove();
   const priced = months.filter((m) => m.cost);
   const cost = priced.reduce((s, m) => s + m.cost!.total, 0);
   const pricedKwh = priced.reduce((s, m) => s + m.kwh, 0);
   document.getElementById("tiles")!.innerHTML = [
-    tile("Charged", kwh(total.kwh), "kWh", `${months.length} month${months.length === 1 ? "" : "s"} · ${kwh(total.kwh / (sessions || 1))} kWh per session`),
-    ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total)), batteryTile(total)] : []),
-    tile("Grid peak", kwh(total.grid_peak_kwh), "kWh", `${grid > 0 ? Math.round((100 * total.grid_peak_kwh) / grid) : 0}% of grid energy`),
-    tile("Grid off-peak", kwh(total.grid_offpeak_kwh)),
-    tile("Sessions", String(sessions), "", duration(total.charge_min)),
-    ...(currency && priced.length ? [tile("Cost", money(cost, currency), "", pricedKwh > 0 ? `${money(cost / pricedKwh, currency)} per charged kWh` : "")] : []),
-    ...(unlogged > 0 ? [tile("Unlogged", kwh(unlogged), "kWh", "on the meter, in no session")] : []),
+    tile("Charged", kwh(total.kwh), "kWh", `${nw(`${months.length} month${months.length === 1 ? "" : "s"},`)} ${nw(`${kwh(total.kwh / (sessions || 1))} kWh per session`)}`, "ev"),
+    ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", `${solarPct(total)} of the energy`, "solar"), batteryTile(total)] : []),
+    tile("Grid off-peak", kwh(total.grid_offpeak_kwh), "kWh", pct(total.grid_offpeak_kwh), "offpeak"),
+    tile("Grid peak", kwh(total.grid_peak_kwh), "kWh", pct(total.grid_peak_kwh), "peak"),
+    tile("Sessions", String(sessions), "", nw(`${duration(total.charge_min)} charging`)),
+    ...(currency && priced.length ? [tile("Cost", money(cost, currency), "", pricedKwh > 0 ? `${nw(money(cost / pricedKwh, currency))} ${nw("per charged kWh")}` : "")] : []),
+    ...(unlogged > 0 ? [tile("Unlogged", kwh(unlogged), "kWh", `${nw("on the meter,")} ${nw("in no session")}`)] : []),
   ].join("");
 
   const cols: [string, (m: Monthly) => string][] = [
     ["Sessions", (m) => String(m.sessions)],
     ["kWh", (m) => kwh(m.kwh)],
-    ...(cfg.deye ? ([["Solar", (m: Monthly) => solarPct(m)], ["Battery", (m: Monthly) => kwh(m.battery_kwh ?? 0)]] as [string, (m: Monthly) => string][]) : []),
-    ["Peak", (m) => kwh(m.grid_peak_kwh)],
-    ["Off-peak", (m) => kwh(m.grid_offpeak_kwh)],
+    ...(cfg.deye ? ([[`${sw("solar")}Solar`, (m: Monthly) => solarPct(m)], [`${sw("battery")}Battery`, (m: Monthly) => kwh(m.battery_kwh ?? 0)]] as [string, (m: Monthly) => string][]) : []),
+    [`${sw("peak")}Peak`, (m) => kwh(m.grid_peak_kwh)],
+    [`${sw("offpeak")}Off-peak`, (m) => kwh(m.grid_offpeak_kwh)],
     ...(currency ? [["Cost", (m: Monthly) => money(m.cost?.total, currency)] as [string, (m: Monthly) => string]] : []),
     ["Charging", (m) => (m.charge_min ? duration(m.charge_min) : "–")],
     ["Max kW", (m) => (m.max_kw ? m.max_kw.toFixed(1) : "–")],
@@ -89,7 +101,7 @@ import Base from "../layouts/Base.astro";
   const totals = [String(sessions), kwh(total.kwh), ...(cfg.deye ? [solarPct(total), kwh(total.battery_kwh)] : []), kwh(total.grid_peak_kwh), kwh(total.grid_offpeak_kwh), ...(currency ? [priced.length ? money(cost, currency) : "–"] : []), duration(total.charge_min), "", ...(unlogged > 0 ? [kwh(unlogged)] : [])];
   document.getElementById("table")!.innerHTML = !months.length
     ? `<tbody><tr><td class="muted">No charging recorded yet.</td></tr></tbody>`
-    : `<thead><tr><th>Month</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
-      `<tbody>${[...months].reverse().map((m) => `<tr><td><a href="${link(m.month)}">${long(m.month)}</a></td>${cols.map(([, f]) => `<td>${f(m)}</td>`).join("")}</tr>`).join("")}</tbody>` +
-      `<tfoot><tr><td>Total</td>${totals.map((t) => `<td>${t}</td>`).join("")}</tr></tfoot>`;
+    : `<thead><tr><th>Month</th><th class="l">Split</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
+      `<tbody>${[...months].reverse().map((m) => `<tr><td><a href="${link(m.month)}">${long(m.month)}</a></td><td class="l">${splitBar(m, cfg.deye)}</td>${cols.map(([h, f]) => (h === "kWh" ? `<td class="strong">${f(m)}</td>` : num(f(m)))).join("")}</tr>`).join("")}</tbody>` +
+      `<tfoot><tr><td>Total</td><td class="l">${splitBar(total, cfg.deye)}</td>${totals.map((t) => `<td>${t}</td>`).join("")}</tr></tfoot>`;
 </script>

@@ -20,7 +20,7 @@ const links = [
   <body>
     <header class="top">
       <div class="wrap">
-        <a class="brand" href="/" id="brand">Charger</a>
+        <a class="brand" href="/"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span id="brand">Charger</span></a>
         <nav>
           {links.map(([key, href, label]) => (
             <a href={href} aria-current={key === current ? "page" : undefined}>{label}</a>

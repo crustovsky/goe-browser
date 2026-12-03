@@ -2,37 +2,57 @@
 import Base from "../layouts/Base.astro";
 ---
 <Base title="Sessions" current="sessions">
-  <h1>Sessions</h1>
+  <div class="page-head">
+    <h1>Sessions</h1>
+    <span class="muted small" id="range"></span>
+  </div>
   <div class="toolbar">
     <label>From <input type="date" id="from" /></label>
     <label>To <input type="date" id="to" /></label>
-    <button data-days="7">7 d</button>
-    <button data-days="30">30 d</button>
-    <button data-days="90">90 d</button>
-    <button data-days="365">1 y</button>
-    <button id="import" title="The charger's own session log is imported automatically. This starts it over from the beginning, which takes a few minutes.">Rebuild from charger log</button>
-    <span class="muted small" id="import-msg"></span>
+    <span class="seg" role="group" aria-label="Range">
+      <button data-days="7">7 d</button>
+      <button data-days="30">30 d</button>
+      <button data-days="90">90 d</button>
+      <button data-days="365">1 y</button>
+    </span>
   </div>
   <div class="tiles" id="tiles"></div>
   <div class="card table-wrap">
     <table class="data" id="table"></table>
   </div>
-  <p class="muted small">A session runs from the car being plugged in to it being unplugged. Charging time counts the minutes the charger was actually delivering power. Each charge is split three ways with the inverter's readings: what the house imported from the grid at that moment counts against the car first, then what the house battery was giving, and the rest came straight from the panels (Solar). Battery energy is charged for at what the grid energy stored in it cost over the day before; what the battery took from the panels is free.</p>
-  <p class="muted small">Source: Live sessions were measured by this dashboard minute by minute. Log sessions were rebuilt from the charger's own session log, so the energy and the times are the charger's and the power curve is an estimate. Inferred sessions are missing from that log; the charger's meter shows the energy and the inverter's house load shows when it was drawn. Unlogged energy is meter movement that could not be placed in time, so it is in no daily total.</p>
+  <div class="toolbar" style="margin: 12px 0 0">
+    <button id="import" title="The charger's own session log is imported automatically. This starts it over from the beginning, which takes a few minutes.">Rebuild from charger log</button>
+    <span class="muted small" id="import-msg"></span>
+  </div>
+  <details class="help">
+    <summary>How to read this table</summary>
+    <dl>
+      <dt>Session</dt><dd>From plugging the car in to unplugging it. Charging counts only the minutes power was flowing.</dd>
+      <dt>Split</dt><dd>From the inverter's readings: grid import counts against the car first, then the house battery, and the rest is solar.</dd>
+      <dt>Battery</dt><dd>Priced at what the grid energy stored in it cost over the day before. What it took from the panels is free.</dd>
+      <dt><span class="tag live">Live</span></dt><dd>Measured by this dashboard, minute by minute.</dd>
+      <dt><span class="tag log">Log</span></dt><dd>Rebuilt from the charger's own log. Energy and times are exact, the power curve is an estimate.</dd>
+      <dt><span class="tag inferred">Inferred</span></dt><dd>Missing from the log. Energy from the charger's meter, timing from the inverter's house load.</dd>
+      <dt><span class="tag unlogged">Unlogged</span></dt><dd>Meter movement that could not be placed in time, so it is in no daily total.</dd>
+    </dl>
+  </details>
 </Base>
 
 <script>
-  import { api, addDays, batteryTile, duration, kwh, money, qs, sessionTable, setQs, solarPct, tile, timeAgo, todayIn, fmtDateTime, type AppConfig, type ImportState, type Session, type Unlogged } from "../lib/api";
+  import { api, addDays, batteryTile, duration, kwh, money, nw, qs, sessionTable, setQs, solarPct, sw, tile, timeAgo, todayIn, fmtDateTime, type AppConfig, type ImportState, type Session, type Unlogged } from "../lib/api";
 
   const cfg = await api<AppConfig>("/api/config");
   const fromEl = document.getElementById("from") as HTMLInputElement;
   const toEl = document.getElementById("to") as HTMLInputElement;
   const today = todayIn(cfg.timezone);
+  const rangeButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-days]")];
 
   async function load(from: string, to: string) {
     setQs({ from, to });
     fromEl.value = from;
     toEl.value = to;
+    // The range buttons end today; the one that matches is marked.
+    for (const b of rangeButtons) b.setAttribute("aria-pressed", String(to === today && from === addDays(today, 1 - Number(b.dataset.days))));
     const { rows, unlogged } = await api<{ rows: Session[]; unlogged: Unlogged[] }>(`/api/sessions?from=${from}&to=${to}`);
     const lost = unlogged.reduce((a, u) => a + u.kwh, 0);
     const sum = (f: (s: Session) => number) => rows.reduce((a, s) => a + f(s), 0);
@@ -43,13 +63,12 @@ import Base from "../layouts/Base.astro";
     const cost = priced.reduce((a, s) => a + s.cost!.total, 0);
     const pricedKwh = priced.reduce((a, s) => a + s.kwh, 0);
     document.getElementById("tiles")!.innerHTML = [
-      tile("Sessions", String(rows.length), ""),
-      tile("Charged", kwh(total.kwh), "kWh", `${kwh(total.kwh / n)} kWh per session`),
-      ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total)), batteryTile(total)] : []),
-      tile("From grid", kwh(total.grid_peak_kwh + total.grid_offpeak_kwh), "kWh", `peak ${kwh(total.grid_peak_kwh)} · off-peak ${kwh(total.grid_offpeak_kwh)}`),
-      tile("Charging time", duration(total.charge_min), "", `${duration(Math.round(total.charge_min / n))} per session`),
-      ...(currency && priced.length ? [tile("Cost", money(cost, currency), "", pricedKwh > 0 ? `${money(cost / pricedKwh, currency)} per charged kWh` : "")] : []),
-      ...(lost > 0 ? [tile("Unlogged", kwh(lost), "kWh", "on the meter, in no session")] : []),
+      tile("Sessions", String(rows.length), "", nw(`${duration(total.charge_min)} charging`)),
+      tile("Charged", kwh(total.kwh), "kWh", nw(`${kwh(total.kwh / n)} kWh per session`), "ev"),
+      ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", `${solarPct(total)} of the energy`, "solar"), batteryTile(total)] : []),
+      tile("From grid", kwh(total.grid_peak_kwh + total.grid_offpeak_kwh), "kWh", `${nw(`${sw("peak")}peak ${kwh(total.grid_peak_kwh)}`)} ${nw(`${sw("offpeak")}off-peak ${kwh(total.grid_offpeak_kwh)}`)}`, "grid"),
+      ...(currency && priced.length ? [tile("Cost", money(cost, currency), "", pricedKwh > 0 ? `${nw(money(cost / pricedKwh, currency))} ${nw("per charged kWh")}` : "")] : []),
+      ...(lost > 0 ? [tile("Unlogged", kwh(lost), "kWh", `${nw("on the meter,")} ${nw("in no session")}`)] : []),
     ].join("");
     document.getElementById("table")!.innerHTML = rows.length || unlogged.length
       ? sessionTable(rows, cfg.timezone, cfg.deye, unlogged, currency)
@@ -60,7 +79,7 @@ import Base from "../layouts/Base.astro";
   const onChange = () => fromEl.value && toEl.value && fromEl.value <= toEl.value && load(fromEl.value, toEl.value);
   fromEl.addEventListener("change", onChange);
   toEl.addEventListener("change", onChange);
-  for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-days]")) {
+  for (const b of rangeButtons) {
     b.addEventListener("click", () => load(addDays(today, 1 - Number(b.dataset.days)), today));
   }
 

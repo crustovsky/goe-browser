@@ -2,10 +2,15 @@
 import Base from "../layouts/Base.astro";
 ---
 <Base title="Session" current="sessions">
-  <h1>Session <span class="muted small" id="when"></span></h1>
+  <div class="page-head">
+    <h1>Session</h1>
+    <span id="when"></span>
+  </div>
   <div class="toolbar">
-    <button id="prev" title="Previous session">‹</button>
-    <button id="next" title="Next session">›</button>
+    <span class="seg">
+      <button id="prev" class="icon" title="Previous session" aria-label="Previous session">‹</button>
+      <button id="next" class="icon" title="Next session" aria-label="Next session">›</button>
+    </span>
     <button id="latest">Latest</button>
     <a href="/sessions" class="small">All sessions</a>
     <span class="muted small" id="info"></span>
@@ -21,7 +26,8 @@ import Base from "../layouts/Base.astro";
     </div>
     <div id="power"></div>
   </div>
-  <div class="tiles" id="totals"></div>
+  <div class="tiles fit" id="totals"></div>
+  <div class="card" id="split" hidden></div>
   <div id="near" hidden>
     <h2>Also that day</h2>
     <div class="card table-wrap">
@@ -31,7 +37,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, batteryTile, cssVar, duration, fmtDateTime, fmtTime, dayOf, kwh, money, qs, sessionTable, setQs, solarPct, solarWorth, sourceTag, tile, type AppConfig, type DeyeReading, type Sample, type Session } from "../lib/api";
+  import { api, cssVar, duration, durationHtml, fmtDateTime, fmtTime, dayOf, kwh, money, nw, qs, sessionTable, setQs, solarPct, sourceTag, splitBar, splitLegend, tile, type AppConfig, type DeyeReading, type Sample, type Session } from "../lib/api";
   import { uPlot, axisStyle, fitWidth, shading, tzDate, type Band, type Segment } from "../lib/charts";
 
   interface SessionResponse {
@@ -87,6 +93,8 @@ import Base from "../layouts/Base.astro";
     powerEl,
   );
   fitWidth(powerEl, [power]);
+  // The axis labels are drawn on a canvas, which does not wait for the web font.
+  document.fonts?.ready.then(() => power.redraw(false));
 
   async function load(start: number | null) {
     const d = await api<SessionResponse>(`/api/session${start == null ? "" : `?start=${start}`}`);
@@ -137,14 +145,21 @@ import Base from "../layouts/Base.astro";
     const how = s.src === 2 ? "found in the inverter's house load, the charger's log lost it" : s.src === 1 ? "rebuilt from the charger's log, the power curve is an estimate" : "measured live";
     document.getElementById("info")!.textContent = `${s.samples} samples, ${how}`;
     const plugged = Math.round(((s.end ?? d.to) - s.start) / 60);
+    const currency = cfg.tariff?.currency;
     document.getElementById("totals")!.innerHTML = [
-      tile("Charged", kwh(s.kwh)),
-      ...(cfg.deye ? [tile("From solar", kwh(s.solar_kwh), "kWh", solarPct(s)), batteryTile(s, cfg.tariff?.currency)] : []),
-      tile("Grid peak", kwh(s.grid_peak_kwh)),
-      tile("Grid off-peak", kwh(s.grid_offpeak_kwh)),
-      ...(s.cost && cfg.tariff ? [tile("Cost", money(s.cost.total, cfg.tariff.currency), "", solarWorth(s.cost, cfg.tariff.currency))] : []),
-      tile("Charging time", duration(s.charge_min), "", `plugged in ${duration(plugged)} · max ${s.max_kw.toFixed(1)} kW${s.chip ? ` · ${s.chip}` : ""}`),
+      tile("Charged", kwh(s.kwh), "kWh", cfg.deye ? `${solarPct(s)} solar` : "", "ev"),
+      tile("Charging time", durationHtml(s.charge_min), "", nw(`plugged in ${duration(plugged)}`)),
+      tile("Peak power", s.max_kw.toFixed(1), "kW", s.chip ? nw(`chip ${s.chip}`) : ""),
+      ...(s.cost && currency ? [tile("Cost", money(s.cost.total, currency), "", s.kwh > 0 ? `${nw(money(s.cost.total / s.kwh, currency))} ${nw("per kWh")}` : "")] : []),
     ].join("");
+    // The charge as one bar, with what each part was. Battery energy that had
+    // come from the grid has a price, and solar a value, said underneath.
+    const splitEl = document.getElementById("split")!;
+    splitEl.hidden = false;
+    const notes = s.cost && currency
+      ? [cfg.deye && s.cost.battery > 0 ? `The battery part carried ${money(s.cost.battery, currency)} of grid energy stored in it.` : "", s.cost.solar_value ? `The solar part would have earned ${money(s.cost.solar_value, currency)} exported.` : ""].filter(Boolean).join(" ")
+      : "";
+    splitEl.innerHTML = `<div class="card-head"><h2>Where it came from</h2></div>${splitBar(s, cfg.deye, "lg")}${splitLegend(s, cfg.deye)}${notes ? `<p class="hint" style="min-height: 0">${notes}</p>` : ""}`;
 
     const sameDay = d.near.filter((n) => dayOf(n.start, tz) === dayOf(s.start, tz));
     document.getElementById("near")!.hidden = !sameDay.length;

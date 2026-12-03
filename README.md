@@ -13,6 +13,8 @@ A small, self-hosted history for a go-e Charger. A Cloudflare Worker polls the g
 
 ![Monthly totals](docs/totals.png)
 
+![Live in dark mode](docs/live-dark.png)
+
 </details>
 
 ## Why, and what it needs
@@ -190,6 +192,8 @@ npm run dev                       # builds the site, then wrangler dev with a lo
 
 The dashboard is then at `http://localhost:8787` and the Poll now button fills the local database. `GOE_SERIAL` must be set in `wrangler.local.jsonc` or the poll fails with "GOE_SERIAL is not set". The service binding to deyecloud-browser needs that Worker running locally too, or `remote: true` on the binding; without it the solar columns stay empty.
 
+`npm run demo` builds the site and serves it at `http://localhost:8788` with generated data, without a charger, a Worker or a database: about four months of sessions and a charge in progress. `/demo/nocar`, `/demo/waiting`, `/demo/charging`, `/demo/complete`, `/demo/error` and `/demo/offline` switch the charger's state, `/demo/deye/off` hides the inverter's part, and `npm run demo -- --at 14:30` pretends it is that time today. The screenshots above come from it.
+
 `npm test` runs unit tests for the energy and session logic, tariff zones, cost and day boundaries. `npm run check` type-checks the site and the Worker.
 
 ### Project layout
@@ -198,7 +202,7 @@ The dashboard is then at `http://localhost:8787` and the Poll now button fills t
 worker/      Cloudflare Worker: Access gate, cron, go-e client, poll, rollups, charger log import, JSON API
 site/        Astro pages, components and client-side chart code (uPlot and a small SVG bar chart)
 test/        vitest unit tests
-scripts/     probe.mjs, the one-off raw status dump
+scripts/     probe.mjs, the one-off raw status dump; demo.mjs, the site on generated data
 ```
 
 ## Limits
