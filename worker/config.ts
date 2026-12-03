@@ -18,6 +18,7 @@ export interface Config {
   powerUnit: "W" | "kW";
   statusAgeS: number; // oldest status the cloud may answer with
   maxKw: number; // full scale of the power bar
+  batteryEfficiency: number; // kWh out of the house battery per kWh put in, 0 to 1
   allowPublic: boolean;
 }
 
@@ -79,6 +80,7 @@ export function loadConfig(env: Env): Config {
     powerUnit: String(env.GOE_POWER_UNIT) === "kW" ? "kW" : "W",
     statusAgeS: positive(env.GOE_STATUS_AGE_S, 120),
     maxKw: positive(env.MAX_KW, 11),
+    batteryEfficiency: Math.min(1, positive(env.BATTERY_EFFICIENCY, 0.9)),
     allowPublic: String(env.ALLOW_PUBLIC) === "true",
   };
 }

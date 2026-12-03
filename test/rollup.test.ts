@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { parseHourRanges } from "../worker/config";
 import { toSample } from "../worker/ingest";
-import { energyBetween, nearest, rollupDay, sessionsFrom, type DeyeReading, type Sample } from "../worker/rollup";
+import { batteryOrigin, energyBetween, nearest, rollupDay, sessionsFrom, type DeyeReading, type Sample } from "../worker/rollup";
 import { dayStart } from "../worker/time";
 
-const cfg = { tz: "Europe/Warsaw", offpeak: parseHourRanges("22-6,13-15"), offpeakWeekdays: [] as number[], offpeakDates: [] as string[] };
+const cfg = { tz: "Europe/Warsaw", offpeak: parseHourRanges("22-6,13-15"), offpeakWeekdays: [] as number[], offpeakDates: [] as string[], batteryEfficiency: 0.9 };
 const day = "2026-07-10";
 const start = dayStart(day, cfg.tz);
 
@@ -73,6 +73,28 @@ describe("rollupDay", () => {
     expect(d.grid_peak_kwh).toBeCloseTo(3.5 * (2 / 7), 6);
     expect(d.solar_kwh).toBeCloseTo(3.5 * (5 / 7), 6);
     expect(d.charge_min).toBe(35); // 30 one minute intervals plus the 5 min to the unplug sample
+  });
+
+  it("takes the grid first, then the battery, and only the rest from the panels", () => {
+    const rows = charge();
+    // While the car takes 7 kW the house imports 2 kW and the battery gives 3 kW: 2 kW are left for the panels.
+    // The night before (01:00 to 03:00, off-peak) the battery took 4 kW, all of it from the grid.
+    const reading = (min: number, grid_kw: number, battery_kw: number): DeyeReading => ({ ts: start + min * 60, pv_kw: 0, grid_kw, load_kw: null, battery_kw });
+    const deye: DeyeReading[] = [];
+    for (let m = 60; m < 180; m += 5) deye.push(reading(m, 4.5, -4));
+    deye.push(reading(180, 0.3, 0));
+    for (let m = 8 * 60; m <= 8 * 60 + 30; m += 5) deye.push(reading(m, 2, 3));
+    const d = rollupDay(day, rows, deye, cfg);
+    expect(d.kwh).toBeCloseTo(3.5, 6);
+    expect(d.grid_peak_kwh).toBeCloseTo(3.5 * (2 / 7), 6);
+    expect(d.battery_kwh).toBeCloseTo(3.5 * (3 / 7), 6);
+    expect(d.solar_kwh).toBeCloseTo(3.5 * (2 / 7), 6);
+    // Every kWh out of the battery cost 1 / 0.9 kWh of off-peak grid energy.
+    expect(d.battery_grid_offpeak_kwh).toBeCloseTo((3.5 * (3 / 7)) / 0.9, 6);
+    expect(d.battery_grid_peak_kwh).toBe(0);
+    const [s] = sessionsFrom(rows, deye, cfg);
+    expect(s.battery_kwh).toBeCloseTo(d.battery_kwh, 6);
+    expect(s.battery_grid_offpeak_kwh).toBeCloseTo(d.battery_grid_offpeak_kwh, 6);
   });
 
   it("ignores samples outside the day but lets the next day's first sample close the last interval", () => {
@@ -149,5 +171,32 @@ describe("toSample", () => {
     expect(s.phases).toBe(0);
     expect(s.eto_kwh).toBeNull();
     expect(toSample({}, 1, "W").phases).toBeNull();
+  });
+});
+
+describe("batteryOrigin", () => {
+  const reading = (min: number, grid_kw: number, battery_kw: number): DeyeReading => ({ ts: start + min * 60, pv_kw: 0, grid_kw, load_kw: null, battery_kw });
+  it("a battery filled by the panels costs nothing", () => {
+    const deye = [];
+    for (let m = 10 * 60; m < 12 * 60; m += 5) deye.push(reading(m, -1, -3)); // charging while exporting
+    expect(batteryOrigin(deye, cfg)(start + 18 * 3600)).toEqual({ peak: 0, offpeak: 0 });
+  });
+  it("counts charging as grid energy only up to the import, in the zone of that moment", () => {
+    const deye = [];
+    for (let m = 60; m < 120; m += 5) deye.push(reading(m, 5, -4)); // 4 kWh at night, all from the grid
+    deye.push(reading(120, 0.3, 0)); // a reading counts until the next one
+    for (let m = 9 * 60; m < 10 * 60; m += 5) deye.push(reading(m, 1, -4)); // 4 kWh in the morning peak, 1 of it from the grid
+    deye.push(reading(10 * 60, 0.3, 0));
+    const cost = batteryOrigin(deye, cfg)(start + 18 * 3600);
+    expect(cost.offpeak).toBeCloseTo(4 / 8 / 0.9, 6);
+    expect(cost.peak).toBeCloseTo(1 / 8 / 0.9, 6);
+  });
+  it("looks back one day and is silent when nothing went in", () => {
+    const deye = [];
+    for (let m = 60; m < 120; m += 5) deye.push(reading(m, 5, -4));
+    const origin = batteryOrigin(deye, cfg);
+    expect(origin(start + 20 * 3600).offpeak).toBeGreaterThan(1);
+    expect(origin(start + 30 * 3600)).toEqual({ peak: 0, offpeak: 0 });
+    expect(batteryOrigin([], cfg)(start)).toEqual({ peak: 0, offpeak: 0 });
   });
 });

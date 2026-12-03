@@ -26,7 +26,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, CAR_LABEL, duration, ERROR_LABEL, fmtTime, kw, kwh, MODE_LABEL, money, solarPct, solarWorth, tile, timeAgo, type AppConfig, type Daily, type Latest, type Session } from "../lib/api";
+  import { api, CAR_LABEL, duration, ERROR_LABEL, fmtTime, kw, kwh, MODE_LABEL, batteryTile, money, solarPct, solarWorth, tile, timeAgo, type AppConfig, type Daily, type Latest, type Session } from "../lib/api";
 
   interface LatestResponse { now: number; latest: Latest | null; session: Session | null; lastSession: Session | null; today: Daily | null }
 
@@ -97,7 +97,7 @@ import Base from "../layouts/Base.astro";
     document.getElementById("today")!.innerHTML = t
       ? [
           tile("Charged", kwh(t.kwh)),
-          ...(cfg.deye ? [tile("From solar", kwh(t.solar_kwh), "kWh", solarPct(t))] : []),
+          ...(cfg.deye ? [tile("From solar", kwh(t.solar_kwh), "kWh", solarPct(t)), batteryTile(t, currency)] : []),
           tile("From grid", kwh(t.grid_peak_kwh + t.grid_offpeak_kwh), "kWh", `peak ${kwh(t.grid_peak_kwh)} · off-peak ${kwh(t.grid_offpeak_kwh)}`),
           tile("Charging time", duration(t.charge_min), "", `${t.sessions} session${t.sessions === 1 ? "" : "s"}`),
           ...(t.cost && currency ? [tile("Cost", money(t.cost.total, currency), "", solarWorth(t.cost, currency))] : []),

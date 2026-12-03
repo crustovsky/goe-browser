@@ -25,17 +25,17 @@ So it is one half of a pair, built as a sibling of deyecloud-browser: same layou
 | --- | --- | --- |
 | Live state, charge control, chart of each session's charging power | yes | yes |
 | Sessions and monthly totals, split by tariff zone | yes | yes |
-| Solar and grid share of every charge | no, everything counts as grid | yes |
+| Panel, battery and grid share of every charge | no, everything counts as grid | yes |
 | Solar, grid import and house load on the session chart | no | yes |
 | Charger log import: sessions | yes, with the charge assumed to start at plug-in | yes, timed by the house load |
 | Charger log import: charges the log lost | listed as unlogged energy | found and rebuilt as sessions |
 
-Any other source of inverter readings would do as well: the Worker asks the binding for `GET /api/day?date=YYYY-MM-DD` and expects `rows` of `{ ts, pv_kw, load_kw, grid_kw, battery_kw }`, power in kW, grid positive on import.
+Any other source of inverter readings would do as well: the Worker asks the binding for `GET /api/day?date=YYYY-MM-DD` and expects `rows` of `{ ts, pv_kw, load_kw, grid_kw, battery_kw }`, power in kW, grid positive on import, battery positive when discharging.
 
 ## What you get
 
 - **Live**: car state, charging power against the charger's limit, allowed and requested current, phase powers and voltages, meter, mode, temperatures, the running or last session, today's totals. Start, stop, current and mode controls write to the charger through the cloud.
-- **Sessions**: every plug-in to unplug with energy, charging time, solar share, peak and off-peak grid energy, peak power and the charging mode. The time before the Worker ran is filled in from the charger's own session log, automatically, and every session says where it came from
+- **Sessions**: every plug-in to unplug with energy, charging time, the share straight from the panels, what came out of the house battery, peak and off-peak grid energy, peak power and the charging mode. The time before the Worker ran is filled in from the charger's own session log, automatically, and every session says where it came from
 - **Cost**, if you enter your prices: what each charge cost, per session and per month, and the average price per charged kWh
 - **Session**: one charge from plug-in to unplugging, zoomed to its own duration: charging power with solar, grid import and house load from the inverter, peak tariff hours shaded, the other charges of that day underneath. The arrows step from one session to the next. The charge is the unit here, not the day; the house as a whole is deyecloud-browser's subject
 - **Totals**: energy per month stacked by source, and a table with every number
@@ -82,6 +82,7 @@ Then turn Access on: **Workers & Pages → goe-browser → Access → Protect th
 | `OFFPEAK_DATES`    | (empty)         | Dates that are off-peak all day, `YYYY-MM-DD` separated by commas. Public holidays differ by country, so list your own. |
 | `TARIFF`           | (empty)         | Prices as JSON, see [Prices and cost](#prices-and-cost). Empty shows no cost anywhere. |
 | `MAX_KW`           | `11`            | Full scale of the power bar on the Live page. |
+| `BATTERY_EFFICIENCY` | `0.9`         | kWh the house battery gives back per kWh put in, for the cost of charging the car from it. |
 
 Secret: `GOE_TOKEN`, the Cloud API key. It lives on the deployed Worker (`wrangler secret put` or the dashboard). The same name in a local `.dev.vars` file serves only `npm run dev` and `npm run probe`.
 
@@ -108,7 +109,7 @@ In `wrangler.local.jsonc` it can also be a plain JSON object instead of text.
 | `export` | Credit per exported kWh (a flat feed-in rate). Optional. |
 | `fixed_per_month` | Accepted so the block can be copied from deyecloud-browser, and ignored: the standing charge is the house's, not the car's. |
 
-The cost of a charge is its grid energy at the zone prices. Solar counts as free; when `export` is set, the pages also say what the solar part would have earned exported instead, so a sunny charge is not passed off as costing nothing. Without the inverter everything is grid energy. Totals shows the average price per charged kWh, solar included, which is the number to hold against petrol. Cost is worked out when a page asks for it and never stored, so editing `TARIFF` takes effect at once. Not supported: three or more zones, prices that change by the hour and tiered prices.
+The cost of a charge is its grid energy at the zone prices, plus what the grid energy stored in the house battery had cost for the part that came out of the battery (see [Where a charge came from](#how-it-works)). Energy straight from the panels counts as free; when `export` is set, the pages also say what the solar part would have earned exported instead, so a sunny charge is not passed off as costing nothing. Without the inverter everything is grid energy. Totals shows the average price per charged kWh, solar included, which is the number to hold against petrol. Cost is worked out when a page asks for it and never stored, so editing `TARIFF` takes effect at once. Not supported: three or more zones, prices that change by the hour and tiered prices.
 
 ### Checking the unit
 
@@ -119,7 +120,7 @@ cp .dev.vars.example .dev.vars    # fill in GOE_TOKEN
 GOE_SERIAL=123456 npm run probe
 ```
 
-It makes one read-only call and prints the status with notes on what to look for. After changing `GOE_POWER_UNIT`, `OFFPEAK_HOURS`, `OFFPEAK_WEEKDAYS`, `OFFPEAK_DATES` or `TIMEZONE`, recompute the stored totals and sessions:
+It makes one read-only call and prints the status with notes on what to look for. After changing `GOE_POWER_UNIT`, `OFFPEAK_HOURS`, `OFFPEAK_WEEKDAYS`, `OFFPEAK_DATES`, `BATTERY_EFFICIENCY` or `TIMEZONE`, recompute the stored totals and sessions:
 
 ```sh
 curl -X POST "https://<your worker>/api/rollup?from=2026-01-01&to=2026-12-31"
@@ -141,7 +142,9 @@ go-e Cloud API  <--  Worker (cron every minute)  -->  D1 (samples, sessions, dai
 
 **Energy.** The charger has a meter (`eto`, total Wh). The energy between two samples is the difference, which is exact whatever the gap, so a missed poll loses nothing. Power is only integrated, capped at 15 minutes per gap, when a meter value is missing.
 
-**Solar split.** For each interval the Worker takes the inverter reading nearest in time (within 10 minutes) from deyecloud-browser's `/api/day`. Whatever the house imported from the grid at that moment is counted against the car first, up to the charging power; the rest of the charge came from PV or the battery and is called solar. Without the binding everything counts as grid and the solar columns are hidden.
+**Where a charge came from.** For each interval the Worker takes the inverter reading nearest in time (within 10 minutes) from deyecloud-browser's `/api/day` and splits the charging power three ways, in this order: whatever the house imported from the grid at that moment counts against the car first, then whatever the house battery was discharging, and only the rest came straight from the panels. The car is the load that would not otherwise be there, so it gets the source the inverter reaches for last. "Solar" on the pages means the panel part only. Without the binding everything counts as grid and the solar and battery columns are hidden.
+
+**What battery energy cost.** A battery filled from the grid overnight is not free energy, and calling it solar would make a winter charge look free. For every kWh the car takes from the battery the Worker records the grid energy it took to put there, by tariff zone: of everything the battery charged in the 24 hours before, the part taken while the house was importing counts as grid energy in the zone of that moment and the rest as panel energy, and the result is divided by `BATTERY_EFFICIENCY`. A battery filled by the panels therefore costs nothing, one filled at the night rate costs the night rate plus its losses. It is an average over the day before, not a trace of individual kWh.
 
 **Sessions.** A session runs from the first sample with a car connected (charging, waiting or complete) to the first sample without one. A silence of an hour or more also ends it. The charger's own counter since the car was connected (`wh`) wins over the summed intervals when it is larger, which catches the first minute of a charge that fell before the first sample; the split is scaled to match. Totals and sessions are recomputed for the touched days after every stored sample.
 
@@ -201,7 +204,7 @@ scripts/     probe.mjs, the one-off raw status dump
 ## Limits
 
 - The cloud holds only the newest status, so an outage of the Worker or the charger's internet is a hole in the chart. The meter difference across the hole still lands in the totals, and the import of the charger's log rebuilds the sessions that fell into it.
-- Sessions rebuilt from the charger's log have an estimated power curve. Their energy and times are exact, their tariff and solar split are as good as the estimate. An inferred session can be a different large load that happened to run in the right window; the energy check only rules out the gross cases.
+- Sessions rebuilt from the charger's log have an estimated power curve. Their energy and times are exact, their tariff, battery and solar split are as good as the estimate. An inferred session can be a different large load that happened to run in the right window; the energy check only rules out the gross cases.
 - Sessions start at the first sample that saw the car, so the start time is accurate to the poll interval. Energy is not affected.
 - The solar split is only as good as the match between the charger's clock and the inverter's 5 minute readings, which lag by 5 to 10 minutes at the cloud. Expect a few percent of a session to land on the wrong side.
 

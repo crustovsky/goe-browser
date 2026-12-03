@@ -10,7 +10,7 @@ const G12 = parseTariff({
   ],
 })!;
 
-const charge = (solar: number, peak: number, offpeak: number) => ({ solar_kwh: solar, grid_peak_kwh: peak, grid_offpeak_kwh: offpeak });
+const charge = (solar: number, peak: number, offpeak: number, batteryPeak = 0, batteryOffpeak = 0) => ({ solar_kwh: solar, grid_peak_kwh: peak, grid_offpeak_kwh: offpeak, battery_grid_peak_kwh: batteryPeak, battery_grid_offpeak_kwh: batteryOffpeak });
 
 describe("parseTariff", () => {
   it("is null when unset", () => {
@@ -40,13 +40,17 @@ describe("periodFor", () => {
 
 describe("chargeCost", () => {
   it("prices the grid part by zone; solar is free and the standing charge is not the car's", () => {
-    expect(chargeCost(charge(4, 2, 10), "2026-06-10", G12)).toEqual({ grid_peak: 2, grid_offpeak: 6, total: 8, solar_value: null });
+    expect(chargeCost(charge(4, 2, 10), "2026-06-10", G12)).toEqual({ grid_peak: 2, grid_offpeak: 6, battery: 0, total: 8, solar_value: null });
+  });
+  it("charges for battery energy at what the grid energy stored in it cost", () => {
+    // 5 kWh of grid energy went into what the car took from the battery, 1 at peak and 4 off-peak.
+    expect(chargeCost(charge(2, 0, 0, 1, 4), "2026-06-10", G12)).toEqual({ grid_peak: 0, grid_offpeak: 0, battery: 3.4, total: 3.4, solar_value: null });
   });
   it("without the inverter everything is grid", () => {
     expect(chargeCost(charge(0, 0, 20), "2026-06-10", G12)!.total).toBe(12);
   });
   it("shows what the solar part would have earned when export has a price", () => {
-    expect(chargeCost(charge(4, 1, 0), "2027-01-10", G12)).toEqual({ grid_peak: 1.2, grid_offpeak: 0, total: 1.2, solar_value: 1 });
+    expect(chargeCost(charge(4, 1, 0), "2027-01-10", G12)).toEqual({ grid_peak: 1.2, grid_offpeak: 0, battery: 0, total: 1.2, solar_value: 1 });
   });
   it("uses the prices of the day given, on either side of a price change", () => {
     expect(chargeCost(charge(0, 10, 0), "2026-12-31", G12)!.total).toBe(10);
@@ -61,7 +65,7 @@ describe("addCost", () => {
   it("sums sessions and skips unpriced ones", () => {
     const a = chargeCost(charge(0, 10, 0), "2026-12-31", G12);
     const b = chargeCost(charge(4, 1, 0), "2027-01-01", G12);
-    expect(addCost(addCost(addCost(null, null), a), b)).toEqual({ grid_peak: 11.2, grid_offpeak: 0, total: 11.2, solar_value: 1 });
+    expect(addCost(addCost(addCost(null, null), a), b)).toEqual({ grid_peak: 11.2, grid_offpeak: 0, battery: 0, total: 11.2, solar_value: 1 });
     expect(addCost(null, null)).toBeNull();
   });
 });

@@ -100,10 +100,11 @@ export async function importLog(env: Env, cfg: Config, after: number | null): Pr
   result.last = picked[picked.length - 1].start;
   result.next = picked.length < rest.length ? result.last : null;
 
-  // The inverter's readings for the span, and the day before for the rollup.
+  // The inverter's readings for the span, and the two days before for the
+  // rollup (the day before a session, and a day more for the battery's charge).
   // Fetched first: without them the import would rebuild everything as grid
   // energy, so a failure here stops it before anything is written.
-  const known = { from: addDays(localDay(spanStart, cfg.tz), -1), to: localDay(spanEnd, cfg.tz), rows: [] as DeyeReading[] };
+  const known = { from: addDays(localDay(spanStart, cfg.tz), -2), to: localDay(spanEnd, cfg.tz), rows: [] as DeyeReading[] };
   known.rows = await deyeReadings(env, known.from, known.to, true);
   const deye = known.rows;
 

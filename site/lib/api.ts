@@ -22,7 +22,8 @@ export interface DeyeReading {
 
 export interface Totals {
   kwh: number;
-  solar_kwh: number;
+  solar_kwh: number; // straight from the panels
+  battery_kwh?: number; // from the house battery
   grid_peak_kwh: number;
   grid_offpeak_kwh: number;
   charge_min: number;
@@ -34,6 +35,7 @@ export interface Totals {
 export interface Cost {
   grid_peak: number;
   grid_offpeak: number;
+  battery: number; // what the grid energy cost that had been stored in the house battery
   total: number;
   solar_value: number | null; // what the solar part would have earned exported
 }
@@ -160,10 +162,17 @@ export function solarWorth(c: Cost | null | undefined, currency: string): string
   return c?.solar_value ? `solar worth ${money(c.solar_value, currency)} exported` : "";
 }
 
-// Share of a charge that did not come from the grid, as "68%". Needs the inverter.
+// Share of a charge that came straight from the panels, as "68%". Needs the inverter.
 export function solarPct(t: Totals | null | undefined): string {
   if (!t || t.kwh <= 0) return "–";
   return `${Math.round((100 * t.solar_kwh) / t.kwh)}%`;
+}
+
+// Tile for the part of a charge that came out of the house battery, with what
+// the grid energy stored in it had cost when prices are known.
+export function batteryTile(t: Totals & { cost?: Cost | null }, currency?: string): string {
+  const paid = t.cost && currency ? `${money(t.cost.battery, currency)} of grid energy in it` : "";
+  return tile("From battery", kwh(t.battery_kwh ?? 0), "kWh", paid);
 }
 
 // 75 -> "1 h 15 min", 20 -> "20 min"
@@ -239,18 +248,18 @@ export function sourceTag(src: number | null | undefined): string {
 export function sessionTable(rows: Session[], tz: string, deye: boolean, unlogged: Unlogged[] = [], currency?: string): string {
   const chips = rows.some((s) => s.chip);
   const head =
-    `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th>${deye ? "<th>Solar</th>" : ""}<th>Peak</th><th>Off-peak</th>${currency ? "<th>Cost</th>" : ""}` +
+    `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th>${deye ? "<th>Solar</th><th>Battery</th>" : ""}<th>Peak</th><th>Off-peak</th>${currency ? "<th>Cost</th>" : ""}` +
     `<th>Max kW</th><th>Mode</th><th>Source</th>${chips ? "<th>Chip</th>" : ""}</tr></thead>`;
   const session = (s: Session) => {
     const end = s.end == null ? "ongoing" : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
     return `<tr><td><a href="/session?start=${s.start}">${fmtDateTime(s.start, tz)}</a></td><td>${end}</td><td>${duration(s.charge_min)}</td>` +
-      `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>${currency ? `<td>${money(s.cost?.total, currency)}</td>` : ""}` +
+      `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td><td>${kwh(s.battery_kwh ?? 0)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>${currency ? `<td>${money(s.cost?.total, currency)}</td>` : ""}` +
       `<td>${kw(s.max_kw, 1)}</td><td>${s.lmo == null ? "–" : MODE_LABEL[s.lmo] ?? s.lmo}</td><td>${sourceTag(s.src)}</td>` +
       `${chips ? `<td>${s.chip ? escapeHtml(s.chip) : "–"}</td>` : ""}</tr>`;
   };
   const gap = (u: Unlogged) =>
     `<tr class="unlogged"><td>${fmtDateTime(u.start, tz)}</td><td>${fmtDateTime(u.end, tz)}</td><td>–</td><td>${kwh(u.kwh)}</td>` +
-    `<td colspan="${(deye ? 5 : 4) + (currency ? 1 : 0)}">charged some time between these two, when is not known</td>` +
+    `<td colspan="${(deye ? 6 : 4) + (currency ? 1 : 0)}">charged some time between these two, when is not known</td>` +
     `<td><span class="tag unlogged" title="The charger's meter moved, but its log has no session for it">Unlogged</span></td>${chips ? "<td></td>" : ""}</tr>`;
   const all = [...rows.map((s) => ({ at: s.start, html: session(s) })), ...unlogged.map((u) => ({ at: u.start, html: gap(u) }))];
   all.sort((a, b) => b.at - a.at);

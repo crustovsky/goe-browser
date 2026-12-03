@@ -31,7 +31,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, cssVar, duration, fmtDateTime, fmtTime, dayOf, kwh, money, qs, sessionTable, setQs, solarPct, solarWorth, sourceTag, tile, type AppConfig, type DeyeReading, type Sample, type Session } from "../lib/api";
+  import { api, batteryTile, cssVar, duration, fmtDateTime, fmtTime, dayOf, kwh, money, qs, sessionTable, setQs, solarPct, solarWorth, sourceTag, tile, type AppConfig, type DeyeReading, type Sample, type Session } from "../lib/api";
   import { uPlot, axisStyle, fitWidth, shading, tzDate, type Band, type Segment } from "../lib/charts";
 
   interface SessionResponse {
@@ -139,7 +139,7 @@ import Base from "../layouts/Base.astro";
     const plugged = Math.round(((s.end ?? d.to) - s.start) / 60);
     document.getElementById("totals")!.innerHTML = [
       tile("Charged", kwh(s.kwh)),
-      ...(cfg.deye ? [tile("From solar", kwh(s.solar_kwh), "kWh", solarPct(s))] : []),
+      ...(cfg.deye ? [tile("From solar", kwh(s.solar_kwh), "kWh", solarPct(s)), batteryTile(s, cfg.tariff?.currency)] : []),
       tile("Grid peak", kwh(s.grid_peak_kwh)),
       tile("Grid off-peak", kwh(s.grid_offpeak_kwh)),
       ...(s.cost && cfg.tariff ? [tile("Cost", money(s.cost.total, cfg.tariff.currency), "", solarWorth(s.cost, cfg.tariff.currency))] : []),
