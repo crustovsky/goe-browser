@@ -4,7 +4,7 @@ import { toSample } from "../worker/ingest";
 import { energyBetween, nearest, rollupDay, sessionsFrom, type DeyeReading, type Sample } from "../worker/rollup";
 import { dayStart } from "../worker/time";
 
-const cfg = { tz: "Europe/Warsaw", offpeak: parseHourRanges("22-6,13-15") };
+const cfg = { tz: "Europe/Warsaw", offpeak: parseHourRanges("22-6,13-15"), offpeakWeekdays: [] as number[], offpeakDates: [] as string[] };
 const day = "2026-07-10";
 const start = dayStart(day, cfg.tz);
 

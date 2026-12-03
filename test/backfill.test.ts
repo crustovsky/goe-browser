@@ -3,7 +3,7 @@ import { carShare, gapsOf, inferredSamples, meterBreak, parseLog, sessionSamples
 import { parseHourRanges } from "../worker/config";
 import { CAR, SRC, rollupDay, sessionsFrom, type DeyeReading, type Sample } from "../worker/rollup";
 
-const cfg = { tz: "Europe/Warsaw", offpeak: parseHourRanges("22-6,13-15") };
+const cfg = { tz: "Europe/Warsaw", offpeak: parseHourRanges("22-6,13-15"), offpeakWeekdays: [] as number[], offpeakDates: [] as string[] };
 const T0 = Date.UTC(2026, 5, 10, 8, 0) / 1000; // 10:00 local, peak hours
 
 const logged = (o: Partial<LogSession> = {}): LogSession => ({

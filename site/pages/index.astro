@@ -26,7 +26,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, CAR_LABEL, duration, ERROR_LABEL, fmtTime, kw, kwh, MODE_LABEL, solarPct, tile, timeAgo, type AppConfig, type Daily, type Latest, type Session } from "../lib/api";
+  import { api, CAR_LABEL, duration, ERROR_LABEL, fmtTime, kw, kwh, MODE_LABEL, money, solarPct, solarWorth, tile, timeAgo, type AppConfig, type Daily, type Latest, type Session } from "../lib/api";
 
   interface LatestResponse { now: number; latest: Latest | null; session: Session | null; lastSession: Session | null; today: Daily | null }
 
@@ -71,8 +71,10 @@ import Base from "../layouts/Base.astro";
     const last = r.lastSession;
     const temps = (s.tma ?? []).filter((t) => t != null).map((t) => `${Math.round(Number(t))} °C`).join(" · ");
     const facts: [string, string][] = [];
-    if (sess) facts.push(["Session", `${kwh(sess.kwh)} kWh · ${duration(sess.charge_min)} charging${cfg.deye ? ` · ${solarPct(sess)} solar` : ""} · since ${fmtTime(sess.start, cfg.timezone)}`]);
-    else if (last) facts.push(["Last session", `${kwh(last.kwh)} kWh · ${duration(last.charge_min)}${cfg.deye ? ` · ${solarPct(last)} solar` : ""} · ${timeAgo(last.end ?? last.start, r.now)}`]);
+    const currency = cfg.tariff?.currency;
+    const cost = (c: Session["cost"]) => (c && currency ? ` · ${money(c.total, currency)}` : "");
+    if (sess) facts.push(["Session", `${kwh(sess.kwh)} kWh · ${duration(sess.charge_min)} charging${cfg.deye ? ` · ${solarPct(sess)} solar` : ""}${cost(sess.cost)} · since ${fmtTime(sess.start, cfg.timezone)}`]);
+    else if (last) facts.push(["Last session", `${kwh(last.kwh)} kWh · ${duration(last.charge_min)}${cfg.deye ? ` · ${solarPct(last)} solar` : ""}${cost(last.cost)} · ${timeAgo(last.end ?? last.start, r.now)}`]);
     facts.push(["Current", `${x.acu ?? "–"} A allowed · ${x.amp ?? "–"} A requested${s.ama ? ` · ${s.ama} A max` : ""}${s.cbl ? ` · cable ${s.cbl} A` : ""}`]);
     facts.push(["Phases", `L1 ${phases[0]} · L2 ${phases[1]} · L3 ${phases[2]} kW · ${volts.join(" / ")} V${s.fsp ? " · single phase" : ""}`]);
     facts.push(["Meter", `${x.eto_kwh == null ? "–" : x.eto_kwh.toFixed(0)} kWh total`]);
@@ -98,6 +100,7 @@ import Base from "../layouts/Base.astro";
           ...(cfg.deye ? [tile("From solar", kwh(t.solar_kwh), "kWh", solarPct(t))] : []),
           tile("From grid", kwh(t.grid_peak_kwh + t.grid_offpeak_kwh), "kWh", `peak ${kwh(t.grid_peak_kwh)} · off-peak ${kwh(t.grid_offpeak_kwh)}`),
           tile("Charging time", duration(t.charge_min), "", `${t.sessions} session${t.sessions === 1 ? "" : "s"}`),
+          ...(t.cost && currency ? [tile("Cost", money(t.cost.total, currency), "", solarWorth(t.cost, currency))] : []),
         ].join("")
       : `<p class="muted">Nothing charged today.</p>`;
   }

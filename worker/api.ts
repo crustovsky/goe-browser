@@ -1,11 +1,13 @@
 // Small JSON API read by the static pages. All paths start with /api/.
 
 import type { Config } from "./config";
+import { addCost, chargeCost, type Cost } from "./cost";
 import { GoeClient } from "./goe";
 import { restartImport } from "./import";
 import { deyeReadings, lastRun, rollupRange, runPoll, type Latest } from "./ingest";
 import { allMeta, getMetaJson } from "./meta";
 import type { Daily, Sample, Session } from "./rollup";
+import { periodFor } from "./tariff";
 import { addDays, dayEnd, dayStart, isDay, localDay, zoneFor, type Zone } from "./time";
 
 const MANUAL_MIN_GAP_S = 10;
@@ -23,6 +25,7 @@ interface Monthly {
   max_kw: number;
   unlogged_kwh: number;
   src: number;
+  cost: Cost | null;
 }
 const MAX_RANGE_DAYS = 400;
 
@@ -46,6 +49,9 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
   const path = url.pathname.replace(/\/+$/, "");
   const db = env.DB;
   const now = Math.floor(Date.now() / 1000);
+  // Sessions are priced by the local day they started on, days by their own.
+  const priced = <T extends Session>(x: T) => ({ ...x, cost: chargeCost(x, localDay(x.start, cfg.tz), cfg.tariff) });
+  const pricedDay = (d: Daily) => ({ ...d, cost: chargeCost(d, d.day, cfg.tariff) });
 
   if (request.method === "GET" && path === "/api/config") {
     const latest = await getMetaJson<Latest>(db, "latest");
@@ -53,6 +59,9 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       title: cfg.title || latest?.status.fna || "Charger",
       timezone: cfg.tz,
       offpeak: cfg.offpeak,
+      offpeakWeekdays: cfg.offpeakWeekdays,
+      offpeakDates: cfg.offpeakDates,
+      tariff: tariffToday(cfg, localDay(now, cfg.tz)),
       maxKw: cfg.maxKw,
       powerUnit: cfg.powerUnit,
       deye: Boolean(env.DEYE),
@@ -85,7 +94,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     const session = await db.prepare("SELECT * FROM sessions WHERE end IS NULL ORDER BY start DESC LIMIT 1").first<Session>();
     const last = await db.prepare("SELECT * FROM sessions WHERE end IS NOT NULL ORDER BY start DESC LIMIT 1").first<Session>();
     const today = await db.prepare("SELECT * FROM daily WHERE day = ?").bind(localDay(now, cfg.tz)).first<Daily>();
-    return json({ now, latest, session, lastSession: last, today });
+    return json({ now, latest, session: session && priced(session), lastSession: last && priced(last), today: today && pricedDay(today) });
   }
 
   if (request.method === "GET" && path === "/api/day") {
@@ -100,7 +109,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       .all<Session>();
     const daily = await db.prepare("SELECT * FROM daily WHERE day = ?").bind(day).first<Daily>();
     const deye = await deyeReadings(env, day, day);
-    return json({ day, start, end, rows, deye, sessions, daily, zones: zoneSegments(start, end, cfg) });
+    return json({ day, start, end, rows, deye, sessions: sessions.map(priced), daily: daily && pricedDay(daily), zones: zoneSegments(start, end, cfg) });
   }
 
   // One charging session with what the chart of it needs: the samples and the
@@ -129,7 +138,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       .bind(session.start, to, from, dayStart(day, cfg.tz), dayEnd(day, cfg.tz))
       .all<Session>();
     const deye = (await deyeReadings(env, localDay(from, cfg.tz), localDay(to, cfg.tz))).filter((r) => r.ts >= from && r.ts <= to);
-    return json({ session, from, to, prev: prev?.start ?? null, next: next?.start ?? null, rows, deye, near, zones: zoneSegments(from - (from % 300), to, cfg) });
+    return json({ session: priced(session), from, to, prev: prev?.start ?? null, next: next?.start ?? null, rows, deye, near: near.map(priced), zones: zoneSegments(from - (from % 300), to, cfg) });
   }
 
   // Sessions summed per local month of their start, oldest first. Unlogged
@@ -141,7 +150,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     const month = (ts: number) => {
       const key = localDay(ts, cfg.tz).slice(0, 7);
       let m = months.get(key);
-      if (!m) months.set(key, (m = { month: key, sessions: 0, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, max_kw: 0, unlogged_kwh: 0, src: 0 }));
+      if (!m) months.set(key, (m = { month: key, sessions: 0, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, max_kw: 0, unlogged_kwh: 0, src: 0, cost: null }));
       return m;
     };
     for (const s of sessions) {
@@ -154,6 +163,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       m.charge_min += s.charge_min;
       m.max_kw = Math.max(m.max_kw, s.max_kw);
       m.src = Math.max(m.src, s.src);
+      m.cost = addCost(m.cost, priced(s).cost);
     }
     for (const u of unlogged) month(u.end).unlogged_kwh += u.kwh;
     return json({ rows: [...months.values()].sort((x, y) => (x.month < y.month ? -1 : 1)) });
@@ -174,13 +184,13 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
         .prepare("SELECT * FROM unlogged WHERE start < ? AND end >= ? ORDER BY start DESC")
         .bind(dayEnd(to, cfg.tz), dayStart(from, cfg.tz))
         .all<{ start: number; end: number; kwh: number }>();
-      return json({ from, to, rows: results, unlogged });
+      return json({ from, to, rows: results.map(priced), unlogged });
     }
     const { results } = await db.prepare("SELECT * FROM daily WHERE day >= ? AND day <= ? ORDER BY day").bind(from, to).all<Daily>();
     // One row per day, days without a sample included.
     const byDay = new Map(results.map((d) => [d.day, d]));
-    const rows: Daily[] = [];
-    for (let day = from; day <= to; day = addDays(day, 1)) rows.push(byDay.get(day) ?? emptyDaily(day));
+    const rows = [];
+    for (let day = from; day <= to; day = addDays(day, 1)) rows.push(pricedDay(byDay.get(day) ?? emptyDaily(day)));
     return json({ from, to, rows });
   }
 
@@ -230,11 +240,17 @@ function emptyDaily(day: string): Daily {
   return { day, kwh: 0, solar_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, charge_min: 0, sessions: 0, max_kw: 0, samples: 0, src: 0 };
 }
 
+// Currency and the prices in force on the given day, or null without TARIFF.
+function tariffToday(cfg: Config, day: string) {
+  const period = periodFor(cfg.tariff, day);
+  return cfg.tariff && period ? { currency: cfg.tariff.currency, ...period } : null;
+}
+
 // Consecutive tariff zone segments covering [start, end), for shading the day chart.
 function zoneSegments(start: number, end: number, cfg: Config): { start: number; end: number; zone: Zone }[] {
   const out: { start: number; end: number; zone: Zone }[] = [];
   for (let t = start; t < end; t += 300) {
-    const zone = zoneFor(t, cfg.tz, cfg.offpeak);
+    const zone = zoneFor(t, cfg);
     const last = out[out.length - 1];
     if (last && last.zone === zone) last.end = t + 300;
     else out.push({ start: t, end: t + 300, zone });

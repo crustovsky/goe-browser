@@ -1,7 +1,7 @@
 // Local-time helpers. Timestamps are unix seconds (UTC) everywhere; local time
 // is only used for day boundaries and tariff zones.
 
-import { inRanges, type HourRange } from "./config";
+import { inRanges, type Config } from "./config";
 
 export type Zone = "peak" | "offpeak";
 
@@ -49,6 +49,7 @@ export interface LocalParts {
   day: string; // YYYY-MM-DD
   hour: number;
   minute: number;
+  weekday: number; // 0 = Sunday
 }
 
 const dayNames = new Map<number, string>();
@@ -66,15 +67,23 @@ function dayName(dayNumber: number): string {
 export function localParts(ts: number, tz: string): LocalParts {
   const local = ts + offsetAt(ts, tz);
   const secs = ((local % 86400) + 86400) % 86400;
+  const dayNumber = Math.floor(local / 86400);
   return {
-    day: dayName(Math.floor(local / 86400)),
+    day: dayName(dayNumber),
+    weekday: (((dayNumber + 4) % 7) + 7) % 7, // 1970-01-01 was a Thursday
     hour: Math.floor(secs / 3600),
     minute: Math.floor((secs % 3600) / 60),
   };
 }
 
-export function zoneFor(ts: number, tz: string, offpeak: HourRange[]): Zone {
-  return inRanges(localParts(ts, tz).hour, offpeak) ? "offpeak" : "peak";
+export type ZoneConfig = Pick<Config, "tz" | "offpeak" | "offpeakWeekdays" | "offpeakDates">;
+
+// Off-peak when the local hour is in OFFPEAK_HOURS, or the whole local day is
+// off-peak (OFFPEAK_WEEKDAYS, OFFPEAK_DATES). Everything else is peak.
+export function zoneFor(ts: number, cfg: ZoneConfig): Zone {
+  const p = localParts(ts, cfg.tz);
+  if (cfg.offpeakWeekdays.includes(p.weekday) || cfg.offpeakDates.includes(p.day)) return "offpeak";
+  return inRanges(p.hour, cfg.offpeak) ? "offpeak" : "peak";
 }
 
 export function localDay(ts: number, tz: string): string {

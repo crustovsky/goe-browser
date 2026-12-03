@@ -30,13 +30,23 @@ export interface Totals {
   samples: number;
 }
 
+// What the grid part of a charge cost. Null without TARIFF or before its first period.
+export interface Cost {
+  grid_peak: number;
+  grid_offpeak: number;
+  total: number;
+  solar_value: number | null; // what the solar part would have earned exported
+}
+
 export interface Daily extends Totals {
+  cost?: Cost | null;
   day: string;
   sessions: number;
   src?: number; // 0 live, 1 charger log, 2 inferred
 }
 
 export interface Session extends Totals {
+  cost?: Cost | null;
   start: number;
   end: number | null;
   lmo: number | null;
@@ -46,6 +56,7 @@ export interface Session extends Totals {
 
 // Sessions summed per month of their start.
 export interface Monthly extends Totals {
+  cost?: Cost | null;
   month: string; // YYYY-MM
   sessions: number;
   unlogged_kwh: number;
@@ -108,6 +119,7 @@ export interface AppConfig {
   powerUnit: "W" | "kW";
   deye: boolean;
   firmware: string | null;
+  tariff: { currency: string; peak: number; offpeak: number; export: number | null } | null;
 }
 
 export const CAR_LABEL: Record<number, string> = { 0: "Unknown", 1: "No car", 2: "Charging", 3: "Waiting for car", 4: "Complete", 5: "Error" };
@@ -136,6 +148,16 @@ export function kw(v: number | null | undefined, digits = 2): string {
 
 export function kwh(v: number | null | undefined): string {
   return v == null ? "–" : v.toFixed(1);
+}
+
+// Amount in the tariff's currency, written the way the visitor's locale does.
+export function money(v: number | null | undefined, currency: string): string {
+  return v == null ? "–" : new Intl.NumberFormat(undefined, { style: "currency", currency }).format(v);
+}
+
+// "worth 1,20 zł exported" when the tariff values export, for the line under a cost.
+export function solarWorth(c: Cost | null | undefined, currency: string): string {
+  return c?.solar_value ? `solar worth ${money(c.solar_value, currency)} exported` : "";
 }
 
 // Share of a charge that did not come from the grid, as "68%". Needs the inverter.
@@ -212,22 +234,23 @@ export function sourceTag(src: number | null | undefined): string {
 
 // Sessions as a table: start, end, charging time, energy, solar share, tariff
 // split, peak power, mode, source and, when any session has one, the ID chip.
-// Unlogged energy is listed between the sessions it fell between.
-export function sessionTable(rows: Session[], tz: string, deye: boolean, unlogged: Unlogged[] = []): string {
+// Unlogged energy is listed between the sessions it fell between. With a
+// currency (TARIFF is set) there is a cost column too.
+export function sessionTable(rows: Session[], tz: string, deye: boolean, unlogged: Unlogged[] = [], currency?: string): string {
   const chips = rows.some((s) => s.chip);
   const head =
-    `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th>${deye ? "<th>Solar</th>" : ""}<th>Peak</th><th>Off-peak</th>` +
+    `<thead><tr><th>Start</th><th>End</th><th>Charging</th><th>kWh</th>${deye ? "<th>Solar</th>" : ""}<th>Peak</th><th>Off-peak</th>${currency ? "<th>Cost</th>" : ""}` +
     `<th>Max kW</th><th>Mode</th><th>Source</th>${chips ? "<th>Chip</th>" : ""}</tr></thead>`;
   const session = (s: Session) => {
     const end = s.end == null ? "ongoing" : dayOf(s.start, tz) === dayOf(s.end, tz) ? fmtTime(s.end, tz) : fmtDateTime(s.end, tz);
     return `<tr><td><a href="/session?start=${s.start}">${fmtDateTime(s.start, tz)}</a></td><td>${end}</td><td>${duration(s.charge_min)}</td>` +
-      `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>` +
+      `<td>${kwh(s.kwh)}</td>${deye ? `<td>${solarPct(s)}</td>` : ""}<td>${kwh(s.grid_peak_kwh)}</td><td>${kwh(s.grid_offpeak_kwh)}</td>${currency ? `<td>${money(s.cost?.total, currency)}</td>` : ""}` +
       `<td>${kw(s.max_kw, 1)}</td><td>${s.lmo == null ? "–" : MODE_LABEL[s.lmo] ?? s.lmo}</td><td>${sourceTag(s.src)}</td>` +
       `${chips ? `<td>${s.chip ? escapeHtml(s.chip) : "–"}</td>` : ""}</tr>`;
   };
   const gap = (u: Unlogged) =>
     `<tr class="unlogged"><td>${fmtDateTime(u.start, tz)}</td><td>${fmtDateTime(u.end, tz)}</td><td>–</td><td>${kwh(u.kwh)}</td>` +
-    `<td colspan="${(deye ? 5 : 4)}">charged some time between these two, when is not known</td>` +
+    `<td colspan="${(deye ? 5 : 4) + (currency ? 1 : 0)}">charged some time between these two, when is not known</td>` +
     `<td><span class="tag unlogged" title="The charger's meter moved, but its log has no session for it">Unlogged</span></td>${chips ? "<td></td>" : ""}</tr>`;
   const all = [...rows.map((s) => ({ at: s.start, html: session(s) })), ...unlogged.map((u) => ({ at: u.start, html: gap(u) }))];
   all.sort((a, b) => b.at - a.at);
