@@ -23,6 +23,7 @@ Any other source of inverter readings would do as well: the Worker asks the bind
 
 - **Live**: car state, charging power against the charger's limit, allowed and requested current, phase powers and voltages, meter, mode, temperatures, the running or last session, today's totals. Start, stop, current and mode controls write to the charger through the cloud.
 - **Sessions**: every plug-in to unplug with energy, charging time, solar share, peak and off-peak grid energy, peak power and the charging mode. The time before the Worker ran is filled in from the charger's own session log, automatically, and every session says where it came from
+- **Cost**, if you enter your prices: what each charge cost, per session and per month, and the average price per charged kWh
 - **Session**: one charge from plug-in to unplugging, zoomed to its own duration: charging power with solar, grid import and house load from the inverter, peak tariff hours shaded, the other charges of that day underneath. The arrows step from one session to the next. The charge is the unit here, not the day; the house as a whole is deyecloud-browser's subject
 - **Totals**: energy per month stacked by source, and a table with every number
 - Private by default: only visitors authenticated by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) see anything
@@ -62,9 +63,37 @@ Then turn Access on: **Workers & Pages → goe-browser → Access → Protect th
 | `GOE_STATUS_AGE_S` | `120`           | Oldest status the cloud may answer with, seconds. Older means 404 and no sample. |
 | `TIMEZONE`         | `Europe/Warsaw` | IANA timezone. Day boundaries and tariff zones follow it. |
 | `OFFPEAK_HOURS`    | `22-6,13-15`    | Cheap tariff hours in local time, `start-end` ranges separated by commas. Empty means a flat tariff. |
+| `OFFPEAK_WEEKDAYS` | (empty)         | Days that are off-peak all day, e.g. `sat,sun` for a weekend tariff (Polish G12w). |
+| `OFFPEAK_DATES`    | (empty)         | Dates that are off-peak all day, `YYYY-MM-DD` separated by commas. Public holidays differ by country, so list your own. |
+| `TARIFF`           | (empty)         | Prices as JSON, see [Prices and cost](#prices-and-cost). Empty shows no cost anywhere. |
 | `MAX_KW`           | `11`            | Full scale of the power bar on the Live page. |
 
 Secret: `GOE_TOKEN`, the Cloud API key. It lives on the deployed Worker (`wrangler secret put` or the dashboard). The same name in a local `.dev.vars` file serves only `npm run dev` and `npm run probe`.
+
+### Prices and cost
+
+Set `TARIFF` to see what each charge cost: on the Live page, as a column on Sessions and Totals, on the Session page and as a `cost` object on every session, day and month the API returns. It is JSON, as text in a variable, with the same names and meaning as in deyecloud-browser, so one block serves both:
+
+```jsonc
+// Polish G12: two zones, export not valued
+"TARIFF": "{\"currency\":\"PLN\",\"periods\":[{\"from\":\"2026-01-01\",\"peak\":1.077,\"offpeak\":0.636}]}"
+
+// UK Economy 7 with a price change in April and a flat export rate
+// (with OFFPEAK_HOURS set to your seven night hours, e.g. "0-7")
+"TARIFF": "{\"currency\":\"GBP\",\"periods\":[{\"from\":\"2026-01-01\",\"peak\":0.31,\"offpeak\":0.14,\"export\":0.15},{\"from\":\"2026-04-01\",\"peak\":0.29,\"offpeak\":0.13,\"export\":0.15}]}"
+```
+
+In `wrangler.local.jsonc` it can also be a plain JSON object instead of text.
+
+| Field | Meaning |
+| ----- | ------- |
+| `currency` | ISO 4217 code (`PLN`, `EUR`, `GBP`). Amounts are formatted for the visitor's locale. |
+| `periods[].from` | First day the prices apply, `YYYY-MM-DD` in `TIMEZONE`. A charge uses the last period that starts on or before the day it began, so a price change never re-prices history. Charges before the first period have no cost. |
+| `peak`, `offpeak` | Price per kWh as you pay it: every per kWh component of the bill added up, tax included. A flat tariff needs only `peak`. |
+| `export` | Credit per exported kWh (a flat feed-in rate). Optional. |
+| `fixed_per_month` | Accepted so the block can be copied from deyecloud-browser, and ignored: the standing charge is the house's, not the car's. |
+
+The cost of a charge is its grid energy at the zone prices. Solar counts as free; when `export` is set, the pages also say what the solar part would have earned exported instead, so a sunny charge is not passed off as costing nothing. Without the inverter everything is grid energy. Totals shows the average price per charged kWh, solar included, which is the number to hold against petrol. Cost is worked out when a page asks for it and never stored, so editing `TARIFF` takes effect at once. Not supported: three or more zones, prices that change by the hour and tiered prices.
 
 ### Checking the unit
 
@@ -75,7 +104,7 @@ cp .dev.vars.example .dev.vars    # fill in GOE_TOKEN
 GOE_SERIAL=123456 npm run probe
 ```
 
-It makes one read-only call and prints the status with notes on what to look for. After changing `GOE_POWER_UNIT`, `OFFPEAK_HOURS` or `TIMEZONE`, recompute the stored totals and sessions:
+It makes one read-only call and prints the status with notes on what to look for. After changing `GOE_POWER_UNIT`, `OFFPEAK_HOURS`, `OFFPEAK_WEEKDAYS`, `OFFPEAK_DATES` or `TIMEZONE`, recompute the stored totals and sessions:
 
 ```sh
 curl -X POST "https://<your worker>/api/rollup?from=2026-01-01&to=2026-12-31"
@@ -143,7 +172,7 @@ npm run dev                       # builds the site, then wrangler dev with a lo
 
 The dashboard is then at `http://localhost:8787` and the Poll now button fills the local database. `GOE_SERIAL` must be set in `wrangler.local.jsonc` or the poll fails with "GOE_SERIAL is not set". The service binding to deyecloud-browser needs that Worker running locally too, or `remote: true` on the binding; without it the solar columns stay empty.
 
-`npm test` runs unit tests for the energy and session logic, tariff zones and day boundaries. `npm run check` type-checks the site and the Worker.
+`npm test` runs unit tests for the energy and session logic, tariff zones, cost and day boundaries. `npm run check` type-checks the site and the Worker.
 
 ### Project layout
 

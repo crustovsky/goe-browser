@@ -41,6 +41,10 @@
     "GOE_STATUS_AGE_S": "120",
     "TIMEZONE": "Europe/Warsaw",
     "OFFPEAK_HOURS": "22-6,13-15",
+    "OFFPEAK_WEEKDAYS": "",
+    "OFFPEAK_DATES": "",
+    // Prices as JSON text, see the README. Empty: no cost is shown anywhere.
+    "TARIFF": "",
     "MAX_KW": "11"
   },
   // Secret, set with `wrangler secret put`: GOE_TOKEN (the Cloud API key from the go-e app).

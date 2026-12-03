@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseHourRanges, inRanges } from "../worker/config";
+import { parseDates, parseHourRanges, parseWeekdays, inRanges } from "../worker/config";
 import { addDays, dayEnd, dayStart, localDay, zoneFor } from "../worker/time";
 
 const TZ = "Europe/Warsaw";
 const G12 = parseHourRanges("22-6,13-15");
+const zones = { tz: TZ, offpeak: G12, offpeakWeekdays: [] as number[], offpeakDates: [] as string[] };
 const utc = (s: string) => Math.floor(Date.parse(s) / 1000);
 
 describe("hour ranges", () => {
@@ -57,14 +58,30 @@ describe("day boundaries in Europe/Warsaw", () => {
 describe("zones", () => {
   it("assigns zones in local time across DST", () => {
     // Summer: 12:30 UTC = 14:30 CEST, offpeak; 13:30 UTC = 15:30 CEST, peak.
-    expect(zoneFor(utc("2026-07-10T12:30:00Z"), TZ, G12)).toBe("offpeak");
-    expect(zoneFor(utc("2026-07-10T13:30:00Z"), TZ, G12)).toBe("peak");
+    expect(zoneFor(utc("2026-07-10T12:30:00Z"), zones)).toBe("offpeak");
+    expect(zoneFor(utc("2026-07-10T13:30:00Z"), zones)).toBe("peak");
     // Winter: 13:30 UTC = 14:30 CET, offpeak.
-    expect(zoneFor(utc("2026-01-10T13:30:00Z"), TZ, G12)).toBe("offpeak");
-    expect(zoneFor(utc("2026-01-10T21:30:00Z"), TZ, G12)).toBe("offpeak"); // 22:30 CET
-    expect(zoneFor(utc("2026-01-10T20:30:00Z"), TZ, G12)).toBe("peak"); // 21:30 CET
+    expect(zoneFor(utc("2026-01-10T13:30:00Z"), zones)).toBe("offpeak");
+    expect(zoneFor(utc("2026-01-10T21:30:00Z"), zones)).toBe("offpeak"); // 22:30 CET
+    expect(zoneFor(utc("2026-01-10T20:30:00Z"), zones)).toBe("peak"); // 21:30 CET
   });
   it("flat tariff is all peak", () => {
-    expect(zoneFor(utc("2026-01-10T23:30:00Z"), TZ, [])).toBe("peak");
+    expect(zoneFor(utc("2026-01-10T23:30:00Z"), { ...zones, offpeak: [] })).toBe("peak");
+  });
+  it("whole weekdays can be off-peak (G12w)", () => {
+    const g12w = { ...zones, offpeakWeekdays: parseWeekdays("sat, Sunday") };
+    expect(g12w.offpeakWeekdays).toEqual([6, 0]);
+    expect(zoneFor(utc("2026-01-10T10:00:00Z"), g12w)).toBe("offpeak"); // Saturday 11:00 CET
+    expect(zoneFor(utc("2026-01-11T22:30:00Z"), g12w)).toBe("offpeak"); // Sunday 23:30 CET
+    expect(zoneFor(utc("2026-01-12T10:00:00Z"), g12w)).toBe("peak"); // Monday 11:00 CET
+    // The weekday is the local one: Friday 23:30 UTC is already Saturday in Warsaw.
+    expect(zoneFor(utc("2026-07-10T22:30:00Z"), { ...g12w, offpeak: [] })).toBe("offpeak");
+    expect(() => parseWeekdays("sat,xyz")).toThrow();
+  });
+  it("listed dates are off-peak all day", () => {
+    const holidays = { ...zones, offpeakDates: parseDates("2026-11-11, 2026-12-25") };
+    expect(zoneFor(utc("2026-11-11T10:00:00Z"), holidays)).toBe("offpeak"); // Wednesday 11:00 CET
+    expect(zoneFor(utc("2026-11-12T10:00:00Z"), holidays)).toBe("peak");
+    expect(() => parseDates("25.12.2026")).toThrow();
   });
 });

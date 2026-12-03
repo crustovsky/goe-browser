@@ -8,7 +8,7 @@
 // first, the rest of the charging power came from PV or the battery.
 
 import type { Config } from "./config";
-import { dayEnd, dayStart, zoneFor } from "./time";
+import { dayEnd, dayStart, zoneFor, type ZoneConfig } from "./time";
 
 export const CAR = { UNKNOWN: 0, IDLE: 1, CHARGING: 2, WAIT: 3, COMPLETE: 4, ERROR: 5 } as const;
 
@@ -101,7 +101,7 @@ export function nearest(deye: DeyeReading[], ts: number): DeyeReading | null {
 }
 
 // Adds the interval that starts at sample a and ends at sample b.
-function addInterval(t: Totals, a: Sample, b: Sample, deye: DeyeReading[], cfg: Pick<Config, "tz" | "offpeak">): void {
+function addInterval(t: Totals, a: Sample, b: Sample, deye: DeyeReading[], cfg: ZoneConfig): void {
   const e = energyBetween(a, b);
   const r = nearest(deye, a.ts);
   const kw = a.kw ?? 0;
@@ -109,7 +109,7 @@ function addInterval(t: Totals, a: Sample, b: Sample, deye: DeyeReading[], cfg: 
   const grid = e * gridFrac;
   t.kwh += e;
   t.solar_kwh += e - grid;
-  if (zoneFor(a.ts, cfg.tz, cfg.offpeak) === "peak") t.grid_peak_kwh += grid;
+  if (zoneFor(a.ts, cfg) === "peak") t.grid_peak_kwh += grid;
   else t.grid_offpeak_kwh += grid;
   if (a.car === CAR.CHARGING) t.charge_min += Math.min(b.ts - a.ts, MAX_GAP_S) / 60;
   t.max_kw = Math.max(t.max_kw, kw);
@@ -125,7 +125,7 @@ function finish<T extends Totals>(t: T): T {
 // `rows` must be sorted by ts ascending and may include samples after the day
 // ends; those only close the last interval of the day. The session count is
 // filled in by the caller from the sessions table.
-export function rollupDay(day: string, rows: Sample[], deye: DeyeReading[], cfg: Pick<Config, "tz" | "offpeak">): Daily {
+export function rollupDay(day: string, rows: Sample[], deye: DeyeReading[], cfg: ZoneConfig): Daily {
   const start = dayStart(day, cfg.tz);
   const end = dayEnd(day, cfg.tz);
   const d: Daily = { day, sessions: 0, ...emptyTotals() };
@@ -150,7 +150,7 @@ export function rollupDay(day: string, rows: Sample[], deye: DeyeReading[], cfg:
 // own counter since the car was connected) wins over the summed intervals when
 // it is larger, which happens when the first minute of charging fell before the
 // first sample; the split is scaled up to match.
-export function sessionsFrom(rows: Sample[], deye: DeyeReading[], cfg: Pick<Config, "tz" | "offpeak">): Session[] {
+export function sessionsFrom(rows: Sample[], deye: DeyeReading[], cfg: ZoneConfig): Session[] {
   const out: Session[] = [];
   let open: Session | null = null;
   let truncated = false;

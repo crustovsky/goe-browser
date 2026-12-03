@@ -22,7 +22,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, addDays, duration, kwh, qs, sessionTable, setQs, solarPct, tile, timeAgo, todayIn, fmtDateTime, type AppConfig, type ImportState, type Session, type Unlogged } from "../lib/api";
+  import { api, addDays, duration, kwh, money, qs, sessionTable, setQs, solarPct, tile, timeAgo, todayIn, fmtDateTime, type AppConfig, type ImportState, type Session, type Unlogged } from "../lib/api";
 
   const cfg = await api<AppConfig>("/api/config");
   const fromEl = document.getElementById("from") as HTMLInputElement;
@@ -38,16 +38,21 @@ import Base from "../layouts/Base.astro";
     const sum = (f: (s: Session) => number) => rows.reduce((a, s) => a + f(s), 0);
     const total = { kwh: sum((s) => s.kwh), solar_kwh: sum((s) => s.solar_kwh), grid_peak_kwh: sum((s) => s.grid_peak_kwh), grid_offpeak_kwh: sum((s) => s.grid_offpeak_kwh), charge_min: sum((s) => s.charge_min), max_kw: 0, samples: 0 };
     const n = rows.length || 1;
+    const currency = cfg.tariff?.currency;
+    const priced = rows.filter((s) => s.cost);
+    const cost = priced.reduce((a, s) => a + s.cost!.total, 0);
+    const pricedKwh = priced.reduce((a, s) => a + s.kwh, 0);
     document.getElementById("tiles")!.innerHTML = [
       tile("Sessions", String(rows.length), ""),
       tile("Charged", kwh(total.kwh), "kWh", `${kwh(total.kwh / n)} kWh per session`),
       ...(cfg.deye ? [tile("From solar", kwh(total.solar_kwh), "kWh", solarPct(total))] : []),
       tile("From grid", kwh(total.grid_peak_kwh + total.grid_offpeak_kwh), "kWh", `peak ${kwh(total.grid_peak_kwh)} · off-peak ${kwh(total.grid_offpeak_kwh)}`),
       tile("Charging time", duration(total.charge_min), "", `${duration(Math.round(total.charge_min / n))} per session`),
+      ...(currency && priced.length ? [tile("Cost", money(cost, currency), "", pricedKwh > 0 ? `${money(cost / pricedKwh, currency)} per charged kWh` : "")] : []),
       ...(lost > 0 ? [tile("Unlogged", kwh(lost), "kWh", "on the meter, in no session")] : []),
     ].join("");
     document.getElementById("table")!.innerHTML = rows.length || unlogged.length
-      ? sessionTable(rows, cfg.timezone, cfg.deye, unlogged)
+      ? sessionTable(rows, cfg.timezone, cfg.deye, unlogged, currency)
       : `<tbody><tr><td class="muted">No sessions in this range.</td></tr></tbody>`;
   }
 
