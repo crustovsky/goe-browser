@@ -21,7 +21,7 @@ A small, self-hosted history for a go-e Charger. A Cloudflare Worker polls the g
 
 The charger alone knows how much energy went into the car, not where it came from. go-e's answer to that is the go-e Controller, a separate meter for the house. This project exists because a Deye hybrid inverter already measures the same things (solar, house load, grid, battery), so the Controller was never bought: [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) collects the inverter's readings and this Worker reads them over a service binding.
 
-So it is one half of a pair, built as a sibling of deyecloud-browser: same layout, same build, same Access gate, same D1 and cron pattern. It runs without the other half, but that is not what it was made for:
+So it is one half of a pair, built as a sibling of deyecloud-browser: same layout, same build, same Access gate, same D1 and cron pattern. A third sibling, comfortcloud-browser, does the same for a Panasonic Aquarea heat pump. It runs without the other half, but that is not what it was made for:
 
 | | Charger only | With deyecloud-browser |
 | --- | --- | --- |
